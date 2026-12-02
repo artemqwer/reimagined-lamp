@@ -1,5 +1,6 @@
 "use client";
 
+import AnchoredPopup from "@/components/AnchoredPopup";
 import React, { useState, useRef, useEffect } from "react";
 import CalMonth from "./CalMonth";
 import { END_MS } from "../_data/constants";
@@ -83,8 +84,8 @@ export default function DatePickerPanel({
   }, [pickerViewYear, pickerViewMonth]);
 
   return (
-    <div className="hidden sm:block absolute right-0 top-full mt-2 w-[580px] glass rounded-2xl shadow-2xl z-[300] overflow-hidden animate-in fade-in zoom-in duration-200 origin-top-right">
-      <div className="flex h-[580px]">
+    <AnchoredPopup width={580} align="end" onClose={() => setDatePickerOpen(false)}>
+      <div className="flex h-[min(580px,75dvh)] min-h-[280px]">
         {/* Sidebar */}
         <div className="w-[190px] border-r border-zinc-800 py-4 flex flex-col bg-zinc-900/30">
           <div className="flex-1 overflow-y-auto scrollbar-none px-2 space-y-0.5">
@@ -369,13 +370,13 @@ export default function DatePickerPanel({
                   // the dashboard rebuilds for the new range with the same selection.
                 }
               }}
-              className="px-8 py-2 bg-[var(--brand)] text-white rounded-xl font-bold hover:brightness-110 disabled:bg-zinc-800 disabled:text-zinc-500 transition shadow-lg shadow-emerald-100"
+              className="px-8 py-2 bg-[var(--brand)] text-white rounded-xl font-bold hover:brightness-110 disabled:bg-zinc-800 disabled:text-zinc-500 transition"
             >
               Apply
             </button>
           </div>
         </div>
       </div>
-    </div>
+    </AnchoredPopup>
   );
 }

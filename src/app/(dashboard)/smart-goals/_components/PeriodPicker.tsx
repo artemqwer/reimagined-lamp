@@ -1,5 +1,6 @@
 "use client";
 
+import { popupPosition } from "@/components/popupPosition";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -94,19 +95,13 @@ export default function PeriodPicker({
   // The window is drawn on the body rather than inside this element, because
   // the settings modal that also uses this picker scrolls its own content —
   // an absolutely positioned panel would be clipped by it.
-  const [at, setAt] = useState<{ top: number; left: number } | null>(null);
+  const [at, setAt] = useState<ReturnType<typeof popupPosition> | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
 
   const place = useCallback(() => {
     const r = triggerRef.current?.getBoundingClientRect();
     if (!r) return;
-    const width = Math.min(520, window.innerWidth - 32);
-    // Kept on screen: nudged left when it would run past the right edge, and
-    // flipped above the trigger when there isn't room below.
-    const left = Math.max(16, Math.min(r.left, window.innerWidth - width - 16));
-    const below = window.innerHeight - r.bottom;
-    const top = below < 360 && r.top > below ? Math.max(8, r.top - 8 - 360) : r.bottom + 8;
-    setAt({ top, left });
+    setAt(popupPosition(r, 520, panelRef.current?.scrollHeight ?? 360));
   }, []);
 
   // Reopening shows the period actually selected, not wherever browsing was
@@ -243,8 +238,8 @@ export default function PeriodPicker({
         createPortal(
           <div
             ref={panelRef}
-            style={{ top: at.top, left: at.left }}
-            className="fixed z-[400] w-[min(520px,calc(100vw-2rem))] glass rounded-2xl shadow-2xl overflow-hidden animate-in fade-in zoom-in duration-200 origin-top-left"
+            style={at}
+            className="fixed z-[400] w-[min(520px,calc(100vw-2rem))] glass rounded-2xl shadow-2xl overflow-y-auto animate-in fade-in zoom-in duration-200 origin-top-left"
           >
             <div className="flex flex-col sm:flex-row">
               {/* Quick jumps */}

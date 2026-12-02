@@ -1,5 +1,6 @@
 "use client";
 
+import AnchoredPopup from "@/components/AnchoredPopup";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   activeGoals,
@@ -15,7 +16,7 @@ import {
 import type { GoalMetricDef } from "@/lib/smartGoalMetrics";
 import { formatGoalValue, formatPeriod } from "./format";
 import PeriodPicker from "./PeriodPicker";
-import { COLOR_PALETTE } from "./AchievementCenter";
+import { COLOR_PALETTE } from "./GoalLedger";
 
 // Goal Settings — the modal every other part of Watchtower reads from.
 //
@@ -59,7 +60,7 @@ function GoalRow({
 
   return (
     <div className="px-3 py-2.5">
-      <div className="flex items-center gap-2.5 sm:gap-3">
+      <div className="flex flex-wrap items-center gap-2.5 sm:flex-nowrap sm:gap-3">
         {/* Reorder controls — set the display order without dragging, which is
             awkward on a phone. The order is the card order on the Watchtower
             page and is independent of the dashboards. */}
@@ -120,22 +121,26 @@ function GoalRow({
             title="Pick color"
           />
           {pickerOpen && goal.enabled && (
-            <div className="absolute left-0 top-6 z-50 glass rounded-xl p-2 shadow-lg flex gap-1.5">
-              {COLOR_PALETTE.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  style={{ backgroundColor: c }}
-                  onClick={() => {
-                    patchGoal(goal.metric, { color: c });
-                    setPickerOpen(false);
-                  }}
-                  className={`w-5 h-5 rounded-md border ${
-                    currentColor === c ? "ring-2 ring-emerald-500 border-white" : "border-black/10"
-                  }`}
-                />
-              ))}
-            </div>
+            <AnchoredPopup width={160} className="p-2" onClose={() => setPickerOpen(false)}>
+              <div className="flex flex-wrap gap-1.5">
+                {COLOR_PALETTE.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    style={{ backgroundColor: c }}
+                    onClick={() => {
+                      patchGoal(goal.metric, { color: c });
+                      setPickerOpen(false);
+                    }}
+                    className={`w-5 h-5 rounded-md border ${
+                      currentColor === c
+                        ? "ring-2 ring-emerald-500 border-white"
+                        : "border-black/10"
+                    }`}
+                  />
+                ))}
+              </div>
+            </AnchoredPopup>
           )}
         </div>
 
@@ -146,7 +151,7 @@ function GoalRow({
         </span>
 
         {/* Target — typed in, or derived and shown read-only. */}
-        <div className="flex items-center gap-2 flex-1 min-w-0">
+        <div className="flex items-center gap-2 flex-1 min-w-0 basis-[85%] sm:basis-auto">
           {auto ? (
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-[11px] font-semibold text-[var(--brand-fg)] bg-emerald-500/10 border border-emerald-500/20 rounded px-1.5 py-0.5 shrink-0">
@@ -168,7 +173,7 @@ function GoalRow({
                 })
               }
               placeholder={def.format === "ratio" ? "3.5" : "10000"}
-              className={`w-32 bg-zinc-900 border rounded-xl px-2.5 py-1.5 text-[13px] tabular-nums focus:outline-none transition ${
+              className={`w-32 min-w-0 max-w-full bg-zinc-900 border rounded-xl px-2.5 py-1.5 text-[13px] tabular-nums focus:outline-none transition ${
                 error
                   ? "border-red-300 focus:border-red-400"
                   : "border-zinc-800 focus:border-emerald-400"
@@ -295,7 +300,7 @@ export default function GoalSettingsModal({
   return (
     <div className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center p-0 sm:p-6 overflow-y-auto">
       <div className="fixed inset-0 bg-zinc-950/40" onClick={onClose} />
-      <div className="relative bg-zinc-900 w-full sm:max-w-2xl rounded-t-2xl sm:rounded-2xl shadow-xl border border-zinc-800 my-0 sm:my-8 max-h-[90vh] sm:max-h-[85vh] flex flex-col">
+      <div className="relative bg-zinc-900 w-full sm:max-w-2xl rounded-t-2xl sm:rounded-2xl shadow-xl border border-zinc-800 my-0 sm:my-8 max-h-[90dvh] sm:max-h-[85dvh] flex flex-col">
         {/* Header */}
         <div className="px-5 py-4 border-b border-zinc-800 flex items-start justify-between gap-4">
           <div className="min-w-0">
@@ -332,7 +337,7 @@ export default function GoalSettingsModal({
               </p>
               <p className="text-[11px] text-zinc-500">AI focus</p>
             </div>
-            <div className="border border-zinc-800 rounded-xl divide-y divide-gray-100">
+            <div className="border border-zinc-800 rounded-xl divide-y divide-zinc-800">
               {rows.map((goal, i) => {
                 const def = metrics.find((m) => m.key === goal.metric)!;
                 return (

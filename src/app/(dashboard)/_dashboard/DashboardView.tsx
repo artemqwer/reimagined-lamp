@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useEffect, useRef, useCallback } from "react";
+import React, { useState, useMemo, useEffect, useRef, useCallback, useReducer } from "react";
 import { fetchWindsorData } from "@/lib/windsor";
 import { rowsApiBase, dimApiBase } from "@/lib/dataSource";
 import { useCrossFilter } from "@/lib/store";
@@ -49,6 +49,13 @@ import KpiCard from "./_components/KpiCard";
 import CampaignTable from "./_components/CampaignTable";
 import PerformanceTable from "./_components/PerformanceTable";
 import ConfigurableTableWidget from "./_components/ConfigurableTableWidget";
+import { useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { createPortal } from "react-dom";
+import SavedReports from "./_components/SavedReports";
+import TrendBreakdown from "./_components/TrendBreakdown";
+import SourceBreakdown from "./_components/SourceBreakdown";
+import AllSourcesOverview from "./_components/AllSourcesOverview";
 import AiSidebar from "./_components/AiSidebar";
 import DatePickerPanel from "./_components/DatePickerPanel";
 import MobileDatePicker from "./_components/MobileDatePicker";
@@ -65,6 +72,7 @@ import {
 import ExtendedAnalytics from "./_components/ExtendedAnalytics";
 import ConnectorSwitcher from "./_components/ConnectorSwitcher";
 import { anomaliesFromDailyRows } from "@/lib/smartGoalAnomalies";
+import { resolveAiFocus, type SmartGoalsSettings } from "@/lib/smartGoals";
 import {
   getConnector,
   getDimensionDef,
@@ -356,10 +364,38 @@ function chunkByWeek<T>(rows: T[], getIso: (r: T) => string | undefined): T[][] 
   return order.map((k) => groups.get(k)!);
 }
 
+const AI_BRIEF_FOCUS =
+  "Create an executive decision brief: identify the three most important performance changes, explain why they matter, and recommend concrete next actions. Prioritize the user's goals and AI focus when available.";
+const aiBriefCacheKey = (connector: string, start: number, end: number) =>
+  `mf_ai_brief_v1:${connector}:${new Date(start).toISOString().slice(0, 10)}:${new Date(end).toISOString().slice(0, 10)}`;
+
 /** The dashboard itself. Rendered by every source's route (see
  *  [source]/page.tsx) — which source it shows comes from the store, kept in
  *  step with the URL by those routes. */
 export default function DashboardView() {
+  const report = useSearchParams().get("report");
+  const isAudience = report === "audience";
+  const isAnalytics = report === "analytics";
+  const isOverview = !isAudience && !isAnalytics;
+  const [dashboardMode, setDashboardMode] = useState<"smart" | "full">("smart");
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("mf_dashboard_mode") === "full") setDashboardMode("full");
+    } catch {
+      // The mode still works for this visit when storage is unavailable.
+    }
+  }, []);
+
+  function changeDashboardMode(mode: "smart" | "full") {
+    setDashboardMode(mode);
+    try {
+      localStorage.setItem("mf_dashboard_mode", mode);
+    } catch {
+      // The mode still works for this visit when storage is unavailable.
+    }
+  }
+
+  const fullDashboard = dashboardMode === "full";
   const [activeTab, setActiveTab] = useState(0);
   const [page, setPage] = useState(1);
   const [sortCol, setSortCol] = useState<SortKey | null>("clicks");
@@ -449,8 +485,7 @@ export default function DashboardView() {
   // The inline "Ask Forge AI" button (desktop/tablet). A floating AI button shows
   // when this scrolls out of view; on mobile the inline button is gone so the
   // floating one is always shown.
-  const aiBtnRef = useRef<HTMLButtonElement | null>(null);
-  const [aiBtnVisible, setAiBtnVisible] = useState(true);
+  const [aiActionSlot, setAiActionSlot] = useState<HTMLElement | null>(null);
   // Sticky Active Filters bar expand/collapse. `null` = follow the per-mode
   // default (inline mode that fits one row starts expanded; the compact mode used
   // on mobile or when chips overflow starts collapsed). A boolean = explicit user
@@ -499,6 +534,12 @@ export default function DashboardView() {
   // search terms / ad groups / devices etc. even with nothing selected).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const aiDimsRef = useRef<Record<string, any[]>>({});
+  const aiGoalsRef = useRef<{
+    period: string;
+    aiFocus: string | null;
+    marginPct: number;
+    targets: { metric: string; target: number | null; auto: boolean }[];
+  } | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const selectedRowsRef = useRef<any[]>([]);
   const [addEventOpen, setAddEventOpen] = useState(false);
@@ -513,7 +554,8 @@ export default function DashboardView() {
   // Which source the currently loaded rows came from — see the `stale` guard
   // where realCampaignRows/realBarData are derived.
   const [dataConnector, setDataConnector] = useState<string | null>(null);
-  const [, setWindsorError] = useState<string | null>(null);
+  const [windsorError, setWindsorError] = useState<string | null>(null);
+  const [dataRequestVersion, retryData] = useReducer((version: number) => version + 1, 0);
   const [windsorConnected, setWindsorConnected] = useState(false);
   const [dataSource, setDataSource] = useState<string | null>(null);
   const [, setTeamMembers] = useState<
@@ -1202,7 +1244,7 @@ export default function DashboardView() {
       if (campErr) {
         setWindsorConnected(false);
         setDataSource(null);
-        setWindsorError(campErr.includes("not configured") ? null : campErr);
+        setWindsorError(campErr);
         setRealCampaignRows(null);
         setRealBarData(null);
         setDataConnector(activeConnector);
@@ -1314,12 +1356,14 @@ export default function DashboardView() {
       const customKeys = Object.keys(customConnectorDef.customMetricFields ?? {});
       const avgCustomKeys = new Set(customKeys.filter((k) => isAveragedMetric(activeConnector, k)));
 
-      const { data: dailyData } = dailyResult;
+      const { data: dailyData, error: dailyError } = dailyResult;
+      if (dailyError) setWindsorError(dailyError);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const dateMap: Record<string, any> = {};
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       dailyData.forEach((d: any) => {
-        const dt = d.date!;
+        const dt = d.date;
+        if (!dt || !Number.isFinite(Date.parse(dt))) return;
         if (!dateMap[dt]) {
           dateMap[dt] = {
             date: new Date(dt).toLocaleDateString("en-US", {
@@ -1340,10 +1384,13 @@ export default function DashboardView() {
         const rev = Number(d.conversion_value) || 0;
         const cost = Number(d.spend) || 0;
         const name = d.dimension || d.campaign || "Unknown";
-        dateMap[dt][name] = rev;
-        dateMap[dt][`_cost_${name}`] = cost;
-        dateMap[dt][`_clicks_${name}`] = Number(d.clicks) || 0;
-        dateMap[dt][`_conv_${name}`] = Number(d.conversions) || 0;
+        const clicks = Number(d.clicks) || 0;
+        const conversions = Number(d.conversions) || 0;
+        dateMap[dt][name] = ((dateMap[dt][name] as number) || 0) + rev;
+        dateMap[dt][`_cost_${name}`] = ((dateMap[dt][`_cost_${name}`] as number) || 0) + cost;
+        dateMap[dt][`_clicks_${name}`] = ((dateMap[dt][`_clicks_${name}`] as number) || 0) + clicks;
+        dateMap[dt][`_conv_${name}`] =
+          ((dateMap[dt][`_conv_${name}`] as number) || 0) + conversions;
         dateMap[dt].total += rev;
         dateMap[dt].cost += cost;
         dateMap[dt].clicks += Number(d.clicks) || 0;
@@ -1374,12 +1421,31 @@ export default function DashboardView() {
       setIsWindsorLoading(false);
     };
 
-    const timer = setTimeout(loadData, 300);
+    const timer = setTimeout(() => {
+      loadData().catch(() => {
+        if (cancelled) return;
+        setWindsorError("The data source could not be reached.");
+        setRealCampaignRows(null);
+        setRealBarData(null);
+        setWindsorConnected(false);
+        setDataSource(null);
+        setDataConnector(activeConnector);
+        setIsWindsorLoading(false);
+      });
+    }, 300);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [rangeStart, rangeEnd, viewAsUserId, activeConnector, primaryDim, customMetricSig]);
+  }, [
+    rangeStart,
+    rangeEnd,
+    viewAsUserId,
+    activeConnector,
+    primaryDim,
+    customMetricSig,
+    dataRequestVersion,
+  ]);
 
   useEffect(() => {
     const dim = chartGroupByDim[chartGroupBy];
@@ -1917,6 +1983,18 @@ export default function DashboardView() {
           conv: r.conv,
         })),
       }));
+    const fromKey = new Date(rangeStart).toISOString().slice(0, 10);
+    const toKey = new Date(rangeEnd).toISOString().slice(0, 10);
+    const events = (viewAsUserId ? [] : customEvents)
+      .filter((event) => event.startDate <= toKey && (event.endDate || event.startDate) >= fromKey)
+      .slice(0, 12)
+      .map((event) => ({
+        title: event.title,
+        category: event.category,
+        startDate: event.startDate,
+        endDate: event.endDate || event.startDate,
+        description: event.desc || undefined,
+      }));
     return {
       dateRange: `${dateFrom} – ${dateTo}`,
       connected: windsorConnectedRef.current,
@@ -1935,8 +2013,10 @@ export default function DashboardView() {
         : null,
       campaigns: (dynamic ?? freshCampaigns)?.slice(0, 15).map(mapRow),
       crossDims,
+      goals: aiGoalsRef.current,
+      events,
     };
-  }, [rangeStart, rangeEnd]);
+  }, [customEvents, rangeStart, rangeEnd, viewAsUserId]);
 
   // Pull top rows for the key dimensions so the AI can analyze search terms,
   // ad groups, devices, etc. at the account level without the user selecting
@@ -1945,16 +2025,15 @@ export default function DashboardView() {
     async (fromIso?: string, toIso?: string) => {
       const from = fromIso ?? new Date(rangeStart).toISOString().slice(0, 10);
       const to = toIso ?? new Date(rangeEnd).toISOString().slice(0, 10);
-      const dims = [
-        "ad_group",
-        "keyword",
-        "search_term",
-        "device",
-        "network",
-        "country",
-        "audience",
-        "match_type",
-      ];
+      const dims = getConnector(activeConnector)
+        .dimensions.slice(0, 8)
+        .map((dimension) => dimension.key);
+      const connectorQS = `&connector=${encodeURIComponent(activeConnector)}`;
+      const goalsRequest = fetch(
+        `/api/smart-goals?period=${to.slice(0, 7)}&connector=${encodeURIComponent(activeConnector)}${viewAsQS}`,
+      )
+        .then((response) => (response.ok ? response.json() : null))
+        .catch(() => null);
       const results = await Promise.all(
         dims.map(async (d) => {
           if (
@@ -1964,7 +2043,7 @@ export default function DashboardView() {
             return [d, null] as const;
           try {
             const r = await fetch(
-              `${dimApiBase()}/${d}?date_from=${from}&date_to=${to}&page=1&limit=40&sort=cost&sort_dir=desc${viewAsQS}`,
+              `${dimApiBase()}/${d}?date_from=${from}&date_to=${to}&page=1&limit=40&sort=cost&sort_dir=desc${connectorQS}${viewAsQS}`,
             );
             const j = await r.json();
             return [d, Array.isArray(j.data) ? j.data : []] as const;
@@ -1976,8 +2055,20 @@ export default function DashboardView() {
       const next: Record<string, unknown[]> = {};
       for (const [d, rows] of results) if (rows) next[d] = rows;
       aiDimsRef.current = next;
+      const goalsJson = (await goalsRequest) as { settings?: SmartGoalsSettings | null } | null;
+      const settings = goalsJson?.settings;
+      aiGoalsRef.current = settings
+        ? {
+            period: settings.period,
+            aiFocus: resolveAiFocus(settings),
+            marginPct: settings.marginPct,
+            targets: settings.goals
+              .filter((goal) => goal.enabled)
+              .map((goal) => ({ metric: goal.metric, target: goal.target, auto: goal.auto })),
+          }
+        : null;
     },
-    [rangeStart, rangeEnd],
+    [activeConnector, rangeStart, rangeEnd, viewAsQS],
   );
 
   const loadInsights = useCallback(
@@ -2084,11 +2175,66 @@ export default function DashboardView() {
     [buildAiContext, loadTopDimensions, aiMsgs, rangeStart, rangeEnd],
   );
 
-  const openAi = () => {
-    // Insights are generated by the open-effect (deps: [aiOpen]); don't also call
-    // here or it double-fires.
-    setAiOpen(true);
-  };
+  const loadInsightsRef = useRef(loadInsights);
+  useEffect(() => {
+    loadInsightsRef.current = loadInsights;
+  });
+  const autoBriefKeyRef = useRef<string | null>(null);
+  const briefKey = aiBriefCacheKey(activeConnector, rangeStart, rangeEnd);
+
+  // Proactive once per source + period. Cached briefs survive navigation, while
+  // a failed request is not cached and can always be retried manually.
+  useEffect(() => {
+    if (
+      !isOverview ||
+      !windsorConnected ||
+      isWindsorLoading ||
+      aiInsightsLoading ||
+      aiMsgs.length > 0 ||
+      autoBriefKeyRef.current === briefKey
+    )
+      return;
+    autoBriefKeyRef.current = briefKey;
+    try {
+      const cached = JSON.parse(sessionStorage.getItem(briefKey) ?? "null") as {
+        insights?: AiInsight[];
+        suggestedQuestions?: string[];
+      } | null;
+      if (cached?.insights?.length) {
+        setAiFocusQuestion("AI decision brief");
+        setAiInsights(cached.insights);
+        setAiSuggestedQuestions(cached.suggestedQuestions ?? []);
+        return;
+      }
+    } catch {
+      // Invalid or unavailable storage simply means generating a fresh brief.
+    }
+    setAiFocusQuestion("AI decision brief");
+    void loadInsightsRef.current(AI_BRIEF_FOCUS);
+  }, [
+    activeConnector,
+    aiInsightsLoading,
+    aiMsgs.length,
+    briefKey,
+    isOverview,
+    isWindsorLoading,
+    rangeEnd,
+    rangeStart,
+    windsorConnected,
+  ]);
+
+  useEffect(() => {
+    if (!isOverview || aiInsightsLoading || !aiInsights.length) return;
+    if (aiInsights[0]?.insight.startsWith("Could not")) return;
+    try {
+      sessionStorage.setItem(
+        briefKey,
+        JSON.stringify({ insights: aiInsights, suggestedQuestions: aiSuggestedQuestions }),
+      );
+    } catch {
+      // The brief still works for this visit when storage is unavailable.
+    }
+  }, [aiInsights, aiInsightsLoading, aiSuggestedQuestions, briefKey, isOverview]);
 
   const sendAiMsg = async (text?: string) => {
     const msg = (text ?? aiInput).trim();
@@ -2247,6 +2393,25 @@ export default function DashboardView() {
     }
   };
 
+  const sendAiMsgRef = useRef(sendAiMsg);
+  useEffect(() => {
+    sendAiMsgRef.current = sendAiMsg;
+  });
+
+  // One-shot handoff from AI Decision Center. The recommendation's period and
+  // filters were already stored by the optimizer; this adds its evidence to chat.
+  useEffect(() => {
+    try {
+      const pending = sessionStorage.getItem("mf_ai_pending_prompt");
+      if (!pending) return;
+      sessionStorage.removeItem("mf_ai_pending_prompt");
+      setAiOpen(true);
+      void sendAiMsgRef.current(pending);
+    } catch {
+      // Storage can be unavailable in private browsing.
+    }
+  }, [activeConnector]);
+
   const toggleAiPin = (id: number) =>
     setAiMsgs((prev) => prev.map((m) => (m.id === id ? { ...m, pinned: !m.pinned } : m)));
 
@@ -2255,12 +2420,16 @@ export default function DashboardView() {
     currentSessionIdRef.current = currentSessionId;
   }, [currentSessionId]);
 
-  // Auto-save conversation 1.5s after any message change
+  // Auto-save both conversations and insight-only decision briefs.
   useEffect(() => {
-    if (isLoadingSessionRef.current || aiMsgs.length === 0) return;
+    if (isLoadingSessionRef.current || (aiMsgs.length === 0 && aiInsights.length === 0)) return;
     if (sessionSaveTimerRef.current) clearTimeout(sessionSaveTimerRef.current);
     sessionSaveTimerRef.current = setTimeout(async () => {
-      const title = (aiMsgs.find((m) => m.role === "user")?.text ?? "Conversation").slice(0, 60);
+      const title = (
+        aiMsgs.find((m) => m.role === "user")?.text ??
+        aiFocusQuestion ??
+        "AI decision brief"
+      ).slice(0, 60);
       const id = currentSessionIdRef.current;
       if (!id) {
         const res = await fetch("/api/ai-chats", {
@@ -2281,7 +2450,7 @@ export default function DashboardView() {
         });
       }
     }, 1500);
-  }, [aiMsgs, aiInsights]);
+  }, [aiMsgs, aiInsights, aiFocusQuestion]);
 
   const loadChatSession = useCallback((session: ChatSession) => {
     isLoadingSessionRef.current = true;
@@ -2415,20 +2584,18 @@ export default function DashboardView() {
     if (aiScrollRef.current) aiScrollRef.current.scrollTop = aiScrollRef.current.scrollHeight;
   }, [aiMsgs, aiLoading]);
 
-  // Show the floating AI button once the inline Ask Forge AI button scrolls out of
-  // the viewport (desktop/tablet). On mobile the inline button isn't rendered.
   useEffect(() => {
-    const el = aiBtnRef.current;
-    if (!el) {
-      setAiBtnVisible(false);
-      return;
-    }
-    const obs = new IntersectionObserver(([entry]) => setAiBtnVisible(entry.isIntersecting), {
-      threshold: 0,
-    });
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, [isMobile, aiOpen]);
+    setAiActionSlot(document.getElementById("workspace-ai-action"));
+  }, []);
+
+  useEffect(() => {
+    if (!aiOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) setAiOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [aiOpen]);
 
   // Prevent background scroll when modal is open
   useEffect(() => {
@@ -4642,6 +4809,26 @@ export default function DashboardView() {
     };
   }, [filtered]);
 
+  function exportTrend() {
+    const rows = aggregatedBarData as { _iso?: string; date: string; visibleTotal: number }[];
+    const csv = [
+      "Period,Value",
+      ...rows.map(
+        (row) => `"${(row._iso ?? row.date).replaceAll('"', '""')}",${row.visibleTotal ?? 0}`,
+      ),
+    ].join("\r\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `metricforge-${effectiveDateFrom}-${effectiveDateTo}.csv`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  const overviewDays = Math.max(1, Math.round((rangeEnd - rangeStart) / DAY_MS) + 1);
+  const overviewWindow = ([7, 14, 30, 90].includes(overviewDays) ? `${overviewDays}d` : "30d") as
+    "7d" | "14d" | "30d" | "90d";
+
   return (
     <>
       {(isWindsorLoading || dimensionBarLoading || crossFilterLoading || tableLoadingCount > 0) && (
@@ -4652,98 +4839,225 @@ export default function DashboardView() {
           />
         </div>
       )}
-      <div
-        className={`w-full px-4 sm:px-6 pt-6 pb-6 ${isMobile ? "" : "transition-[padding] duration-300 ease-out"} ${aiOpen ? "lg:pr-[456px]" : ""}`}
-      >
-        <div className="w-full @container">
-          {/* Header — metricly welcome row: eyebrow + greeting + range/export */}
-          <div className="hidden lg:flex items-end justify-between mb-6 flex-wrap gap-4">
-            <div>
-              <div className="flex items-center gap-2 text-[9.5px] font-bold tracking-[1.15px] text-zinc-500 uppercase">
-                <span className="w-1.5 h-1.5 rounded-full bg-[var(--brand-fg)]" />
-                Your business, at a glance
+      {aiActionSlot &&
+        createPortal(
+          <button
+            type="button"
+            className="workspace-control workspace-top-action"
+            aria-label="Ask MetricForge AI"
+            aria-controls="workspace-copilot"
+            aria-expanded={aiOpen}
+            onClick={() => setAiOpen((open) => !open)}
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              aria-hidden="true"
+            >
+              <path d="M12 2l2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z" />
+            </svg>
+            <span className="workspace-top-action-label">Ask AI</span>
+          </button>,
+          aiActionSlot,
+        )}
+      <div className={isOverview ? "" : "workspace-page"}>
+        {isOverview && (
+          <AllSourcesOverview
+            key={overviewWindow}
+            aiInsights={aiInsights}
+            aiInsightsLoading={aiInsightsLoading}
+            analysisPeriod={`${fmtMs(rangeStart)} – ${fmtMs(rangeEnd)}`}
+            initialWindowKey={overviewWindow}
+            onPeriodChange={(days) => {
+              const start = END_MS - (days - 1) * DAY_MS;
+              setRangeStart(start);
+              setRangeEnd(END_MS);
+              setAiInsights([]);
+              window.dispatchEvent(
+                new CustomEvent("date-range-changed", {
+                  detail: { start, end: END_MS },
+                }),
+              );
+            }}
+            onGenerateBrief={() => {
+              autoBriefKeyRef.current = briefKey;
+              try {
+                sessionStorage.removeItem(briefKey);
+              } catch {
+                // Manual refresh still works without storage.
+              }
+              setAiFocusQuestion("AI decision brief");
+              void loadInsights(AI_BRIEF_FOCUS);
+            }}
+            onDiscussInsight={(question) => {
+              setAiOpen(true);
+              void sendAiMsg(question);
+            }}
+          />
+        )}
+        {!isOverview && (
+          <div
+            className={`w-full @container ${!fullDashboard && !isAnalytics && !isAudience ? "workspace-smart-dashboard" : ""}`}
+          >
+            <div className="workspace-welcome flex items-end justify-between mb-[23px] flex-wrap gap-4">
+              <div>
+                <div className="flex items-center gap-2 text-[9.5px] font-bold tracking-[1.15px] text-zinc-500 uppercase">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--brand-fg)]" />
+                  {isAudience || isAnalytics ? "Workspace" : "Your business, at a glance"}
+                </div>
+                <h1 className="workspace-title mt-[11px]">
+                  {isAudience
+                    ? "Know your audience"
+                    : isAnalytics
+                      ? "Analytics"
+                      : new Date().getHours() < 12
+                        ? "Good morning"
+                        : new Date().getHours() < 18
+                          ? "Good afternoon"
+                          : "Good evening"}
+                  {!isAudience && !isAnalytics && (
+                    <>
+                      {currentUserName &&
+                        currentUserName !== "You" &&
+                        `, ${currentUserName.trim().split(/\s+/)[0]}`}
+                      <svg
+                        className="inline-block ml-1 text-[#dfae74] align-[-2px]"
+                        width="18"
+                        height="18"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.7"
+                        aria-hidden="true"
+                      >
+                        <path d="M12 2l2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7L12 2Z" />
+                      </svg>
+                    </>
+                  )}
+                </h1>
+                <p className="text-[12.5px] text-zinc-500 mt-1">
+                  {isAudience
+                    ? "See how performance varies by audience, device, and location."
+                    : isAnalytics
+                      ? `Source: ${getConnector(activeConnector).label} · Switch sources to view another channel’s report.`
+                      : "Here’s what’s happening with your store."}
+                </p>
               </div>
-              <h1 className="text-[25px] font-bold text-zinc-100 leading-tight tracking-[-0.8px] mt-2">
-                {new Date().getHours() < 12
-                  ? "Good morning"
-                  : new Date().getHours() < 18
-                    ? "Good afternoon"
-                    : "Good evening"}
-                <span
-                  aria-hidden
-                  className="inline-block ml-1.5 text-[#dfae74]"
-                  style={{ verticalAlign: "-2px" }}
-                >
-                  ✨
-                </span>
-              </h1>
-              <p className="text-[12.5px] text-zinc-500 mt-1">
-                Here&apos;s what&apos;s happening with your store.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="relative">
-                <button
-                  onClick={() => {
-                    if (datePickerOpen) setDatePickerOpen(false);
-                    else openDatePicker();
-                  }}
-                  className="flex items-center gap-2 text-[12.5px] text-zinc-400 border border-zinc-800/80 bg-white/[0.03] rounded-lg h-[34px] px-3 cursor-pointer hover:border-zinc-700 transition"
-                >
-                  <svg
-                    width="14"
-                    height="14"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
+              <div className="workspace-report-controls flex flex-wrap items-center gap-2">
+                {isAnalytics && <ConnectorSwitcher compact />}
+                {!isAudience && !isAnalytics && (
+                  <div
+                    className="workspace-mode-switch"
+                    role="group"
+                    aria-label="Dashboard detail level"
                   >
-                    <rect x="3" y="4" width="18" height="18" rx="2" />
-                    <line x1="16" y1="2" x2="16" y2="6" />
-                    <line x1="8" y1="2" x2="8" y2="6" />
-                    <line x1="3" y1="10" x2="21" y2="10" />
-                  </svg>
-                  {fmtMs(rangeStart)} – {fmtMs(rangeEnd)}
-                  <svg
-                    width="12"
-                    height="12"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    className={`transition-transform ${datePickerOpen ? "rotate-180" : ""}`}
+                    <button
+                      type="button"
+                      aria-pressed={!fullDashboard}
+                      onClick={() => changeDashboardMode("smart")}
+                    >
+                      Smart
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={fullDashboard}
+                      onClick={() => changeDashboardMode("full")}
+                    >
+                      Full
+                    </button>
+                  </div>
+                )}
+                <div className="relative">
+                  <button
+                    aria-expanded={datePickerOpen}
+                    onClick={() => {
+                      if (datePickerOpen) setDatePickerOpen(false);
+                      else openDatePicker();
+                    }}
+                    className="workspace-control workspace-range-button h-[34px]"
                   >
-                    <polyline points="6 9 12 15 18 9" />
-                  </svg>
-                </button>
+                    <svg
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                    >
+                      <rect x="3" y="4" width="18" height="18" rx="2" />
+                      <line x1="16" y1="2" x2="16" y2="6" />
+                      <line x1="8" y1="2" x2="8" y2="6" />
+                      <line x1="3" y1="10" x2="21" y2="10" />
+                    </svg>
+                    <span>
+                      {fmtMs(rangeStart)} – {fmtMs(rangeEnd)}
+                    </span>
+                    <svg
+                      width="12"
+                      height="12"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      className={`transition-transform ${datePickerOpen ? "rotate-180" : ""}`}
+                    >
+                      <polyline points="6 9 12 15 18 9" />
+                    </svg>
+                  </button>
 
-                {/* Desktop Date Picker Dropdown */}
-                {datePickerOpen && (
-                  <DatePickerPanel
-                    pickerTempStart={pickerTempStart}
-                    pickerTempEnd={pickerTempEnd}
-                    pickerHover={pickerHover}
-                    pickerStep={pickerStep}
-                    pickerViewYear={pickerViewYear}
-                    pickerViewMonth={pickerViewMonth}
-                    setPickerTempStart={setPickerTempStart}
-                    setPickerTempEnd={setPickerTempEnd}
-                    setPickerHover={setPickerHover}
-                    setPickerStep={setPickerStep}
-                    setPickerViewYear={(fn) => setPickerViewYear(fn)}
-                    setPickerViewMonth={(fn) => setPickerViewMonth(fn)}
-                    setDatePickerOpen={setDatePickerOpen}
-                    setRangeStart={setRangeStart}
-                    setRangeEnd={setRangeEnd}
-                    setHiddenSeries={setHiddenSeries}
-                    handlePresetClick={handlePresetClick}
-                  />
+                  {/* Desktop Date Picker Dropdown */}
+                  {datePickerOpen && !isMobile && (
+                    <DatePickerPanel
+                      pickerTempStart={pickerTempStart}
+                      pickerTempEnd={pickerTempEnd}
+                      pickerHover={pickerHover}
+                      pickerStep={pickerStep}
+                      pickerViewYear={pickerViewYear}
+                      pickerViewMonth={pickerViewMonth}
+                      setPickerTempStart={setPickerTempStart}
+                      setPickerTempEnd={setPickerTempEnd}
+                      setPickerHover={setPickerHover}
+                      setPickerStep={setPickerStep}
+                      setPickerViewYear={(fn) => setPickerViewYear(fn)}
+                      setPickerViewMonth={(fn) => setPickerViewMonth(fn)}
+                      setDatePickerOpen={setDatePickerOpen}
+                      setRangeStart={setRangeStart}
+                      setRangeEnd={setRangeEnd}
+                      setHiddenSeries={setHiddenSeries}
+                      handlePresetClick={handlePresetClick}
+                    />
+                  )}
+                </div>
+                {!isAudience && (
+                  <button
+                    type="button"
+                    className="workspace-control h-[34px]"
+                    onClick={exportTrend}
+                    disabled={!chartHasRecords || isWindsorLoading}
+                    aria-label={`Export ${chartMetricLabel} trend as CSV`}
+                  >
+                    <svg
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.7"
+                      aria-hidden="true"
+                    >
+                      <path d="M12 3v12m-4-4 4 4 4-4M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" />
+                    </svg>
+                    <span className="workspace-export-label">Export</span>
+                  </button>
                 )}
               </div>
             </div>
-          </div>
 
-          {/* Sticky Active Filters — stays visible while scrolling so the user always
+            {/* Sticky Active Filters — stays visible while scrolling so the user always
           sees (and can manage) the current filtering context.
           • Desktop/Laptop/Tablet: if all chips fit on one row they show inline,
             expanded by default, with a Hide toggle to collapse them. If they would
@@ -4753,256 +5067,300 @@ export default function DashboardView() {
           • The Show/Hide toggle sits next to "Active Filters" in compact mode (and
             right after the chips in the inline expanded mode); Clear All stays a
             separate action on the right. */}
-          {activeFilterChips.length > 0 &&
-            (() => {
-              const isCompact = isMobile || !filtersFitOneRow;
-              // null override → per-mode default: inline starts expanded, compact collapsed.
-              const expanded = filtersExpandedOverride ?? !isCompact;
-              const inlineExpanded = !isCompact && expanded;
+            {activeFilterChips.length > 0 &&
+              (() => {
+                const isCompact = isMobile || !filtersFitOneRow;
+                // null override → per-mode default: inline starts expanded, compact collapsed.
+                const expanded = filtersExpandedOverride ?? !isCompact;
+                const inlineExpanded = !isCompact && expanded;
 
-              const toggleBtn = (
-                <button
-                  onClick={() => setFiltersExpandedOverride(!expanded)}
-                  className="flex items-center gap-1 text-[12px] font-medium text-zinc-400 hover:text-zinc-300 transition shrink-0"
-                >
-                  {expanded ? "Hide" : "Show"}
-                  <svg
-                    width="13"
-                    height="13"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.5"
-                    className={`transition-transform ${expanded ? "rotate-180" : ""}`}
-                  >
-                    <polyline points="6 9 12 15 18 9" />
-                  </svg>
-                </button>
-              );
-              const clearBtn = (
-                <button
-                  onClick={clearAll}
-                  className="flex items-center gap-1 text-[12px] font-semibold text-red-500 hover:text-red-600 border border-red-500/20 rounded-xl px-2.5 py-1 hover:bg-red-500/10 transition shrink-0"
-                >
-                  <svg
-                    width="12"
-                    height="12"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                  >
-                    <polyline points="3 6 5 6 21 6" />
-                    <path d="M19 6l-1 14H6L5 6" />
-                    <path d="M10 11v6M14 11v6" />
-                  </svg>
-                  Clear All
-                </button>
-              );
-              const chipEls = activeFilterChips.map((c) => (
-                <span
-                  key={`${c.key}|${c.value}`}
-                  className={`inline-flex items-center gap-1 border text-[12px] rounded-full pl-2.5 pr-1 py-0.5 max-w-full ${
-                    c.aggregated
-                      ? "bg-emerald-500/10 border-emerald-300 text-emerald-800 font-semibold"
-                      : "bg-emerald-500/10 border-emerald-500/20 text-[var(--brand-fg)] font-medium"
-                  }`}
-                >
-                  <span
-                    className="truncate"
-                    title={
-                      c.aggregated
-                        ? `${c.count} ${pluralizeDim(c.label)} selected`
-                        : `${c.label}: ${c.value}`
-                    }
-                  >
-                    {c.value}
-                  </span>
+                const toggleBtn = (
                   <button
-                    onClick={() => {
-                      if (c.excluded) setDimExclude(c.key, []);
-                      else if (c.aggregated) clearFilter(c.key);
-                      else toggleValue(c.key, c.value);
-                    }}
-                    title={
-                      c.excluded
-                        ? `Stop excluding ${pluralizeDim(c.label)} (${c.count})`
-                        : c.aggregated
-                          ? `Clear all ${pluralizeDim(c.label)} (${c.count})`
-                          : `Remove ${c.label}: ${c.value}`
-                    }
-                    className="w-4 h-4 flex items-center justify-center rounded-full text-emerald-400 hover:text-white hover:bg-emerald-400 transition shrink-0"
+                    onClick={() => setFiltersExpandedOverride(!expanded)}
+                    className="flex items-center gap-1 text-[12px] font-medium text-zinc-400 hover:text-zinc-300 transition shrink-0"
                   >
+                    {expanded ? "Hide" : "Show"}
                     <svg
-                      width="9"
-                      height="9"
+                      width="13"
+                      height="13"
                       viewBox="0 0 24 24"
                       fill="none"
                       stroke="currentColor"
-                      strokeWidth="3"
+                      strokeWidth="2.5"
+                      className={`transition-transform ${expanded ? "rotate-180" : ""}`}
                     >
-                      <line x1="18" y1="6" x2="6" y2="18" />
-                      <line x1="6" y1="6" x2="18" y2="18" />
+                      <polyline points="6 9 12 15 18 9" />
                     </svg>
                   </button>
-                </span>
-              ));
-
-              return (
-                <div className="sticky top-[56px] lg:top-[60px] z-30 -mx-1 mb-3">
-                  <div className="relative overflow-x-clip bg-zinc-900/95 backdrop-blur border border-zinc-800 rounded-xl shadow-sm px-3 py-2">
-                    {/* Hidden single-line mirror used only to measure the natural one-row
-                width (header + toggle + all chips at full width + Clear All). If it
-                is wider than the bar, the chips would wrap → compact layout. */}
-                    <div
-                      ref={filtersMeasureRef}
-                      aria-hidden
-                      className="absolute top-0 left-3 -z-10 opacity-0 pointer-events-none flex flex-nowrap items-center gap-2 whitespace-nowrap"
+                );
+                const clearBtn = (
+                  <button
+                    onClick={clearAll}
+                    className="flex items-center gap-1 text-[12px] font-semibold text-red-500 hover:text-red-600 border border-red-500/20 rounded-xl px-2.5 py-1 hover:bg-red-500/10 transition shrink-0"
+                  >
+                    <svg
+                      width="12"
+                      height="12"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                    >
+                      <polyline points="3 6 5 6 21 6" />
+                      <path d="M19 6l-1 14H6L5 6" />
+                      <path d="M10 11v6M14 11v6" />
+                    </svg>
+                    Clear All
+                  </button>
+                );
+                const chipEls = activeFilterChips.map((c) => (
+                  <span
+                    key={`${c.key}|${c.value}`}
+                    className={`inline-flex items-center gap-1 border text-[12px] rounded-full pl-2.5 pr-1 py-0.5 max-w-full ${
+                      c.aggregated
+                        ? "bg-emerald-500/10 border-emerald-300 text-emerald-800 font-semibold"
+                        : "bg-emerald-500/10 border-emerald-500/20 text-[var(--brand-fg)] font-medium"
+                    }`}
+                  >
+                    <span
+                      className="truncate"
+                      title={
+                        c.aggregated
+                          ? `${c.count} ${pluralizeDim(c.label)} selected`
+                          : `${c.label}: ${c.value}`
+                      }
+                    >
+                      {c.value}
+                    </span>
+                    <button
+                      onClick={() => {
+                        if (c.excluded) setDimExclude(c.key, []);
+                        else if (c.aggregated) clearFilter(c.key);
+                        else toggleValue(c.key, c.value);
+                      }}
+                      title={
+                        c.excluded
+                          ? `Stop excluding ${pluralizeDim(c.label)} (${c.count})`
+                          : c.aggregated
+                            ? `Clear all ${pluralizeDim(c.label)} (${c.count})`
+                            : `Remove ${c.label}: ${c.value}`
+                      }
+                      className="w-4 h-4 flex items-center justify-center rounded-full text-emerald-400 hover:text-white hover:bg-emerald-400 transition shrink-0"
                     >
                       <svg
-                        width="14"
-                        height="14"
+                        width="9"
+                        height="9"
                         viewBox="0 0 24 24"
                         fill="none"
-                        stroke="#2563eb"
-                        strokeWidth="2.5"
+                        stroke="currentColor"
+                        strokeWidth="3"
                       >
-                        <polyline points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+                        <line x1="18" y1="6" x2="6" y2="18" />
+                        <line x1="6" y1="6" x2="18" y2="18" />
                       </svg>
-                      <span className="text-[13px] font-bold">Active Filters</span>
-                      <span className="text-[11px] font-semibold px-2 py-0.5">
-                        {activeFilterChips.length}
-                      </span>
-                      <span className="text-[12px] font-medium px-1">Hide ▾</span>
-                      <span className="flex flex-nowrap items-center gap-1.5">
-                        {activeFilterChips.map((c, i) => (
-                          <span
-                            key={`m|${i}|${c.key}`}
-                            className="inline-flex items-center gap-1 text-[12px] rounded-full pl-2.5 pr-1 py-0.5 font-medium whitespace-nowrap"
-                          >
-                            {c.value}
-                            <span className="w-4 h-4 inline-block" />
-                          </span>
-                        ))}
-                      </span>
-                      <span className="text-[12px] font-semibold border px-2.5 py-1">
-                        Clear All
-                      </span>
-                    </div>
+                    </button>
+                  </span>
+                ));
 
-                    {/* Visible header row */}
-                    <div ref={filtersBarRef} className="flex items-center gap-2 flex-wrap">
-                      <svg
-                        width="14"
-                        height="14"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="#2563eb"
-                        strokeWidth="2.5"
-                        className="shrink-0"
+                return (
+                  <div className="sticky top-[58px] z-30 -mx-1 mb-3">
+                    <div className="relative overflow-x-clip bg-zinc-900/95 backdrop-blur border border-zinc-800 rounded-xl shadow-sm px-3 py-2">
+                      {/* Hidden single-line mirror used only to measure the natural one-row
+                width (header + toggle + all chips at full width + Clear All). If it
+                is wider than the bar, the chips would wrap → compact layout. */}
+                      <div
+                        ref={filtersMeasureRef}
+                        aria-hidden
+                        className="absolute top-0 left-3 -z-10 opacity-0 pointer-events-none flex flex-nowrap items-center gap-2 whitespace-nowrap"
                       >
-                        <polyline points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
-                      </svg>
-                      <span className="text-[13px] font-bold text-zinc-200 shrink-0">
-                        Active Filters
-                      </span>
-                      <span className="text-[11px] font-semibold text-[var(--brand-fg)] bg-emerald-500/10 border border-emerald-500/20 rounded-full px-2 py-0.5 shrink-0">
-                        {activeFilterChips.length}
-                      </span>
-                      {/* Toggle next to "Active Filters" — except in inline-expanded mode,
+                        <svg
+                          width="14"
+                          height="14"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="#2563eb"
+                          strokeWidth="2.5"
+                        >
+                          <polyline points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+                        </svg>
+                        <span className="text-[13px] font-bold">Active Filters</span>
+                        <span className="text-[11px] font-semibold px-2 py-0.5">
+                          {activeFilterChips.length}
+                        </span>
+                        <span className="text-[12px] font-medium px-1">Hide ▾</span>
+                        <span className="flex flex-nowrap items-center gap-1.5">
+                          {activeFilterChips.map((c, i) => (
+                            <span
+                              key={`m|${i}|${c.key}`}
+                              className="inline-flex items-center gap-1 text-[12px] rounded-full pl-2.5 pr-1 py-0.5 font-medium whitespace-nowrap"
+                            >
+                              {c.value}
+                              <span className="w-4 h-4 inline-block" />
+                            </span>
+                          ))}
+                        </span>
+                        <span className="text-[12px] font-semibold border px-2.5 py-1">
+                          Clear All
+                        </span>
+                      </div>
+
+                      {/* Visible header row */}
+                      <div ref={filtersBarRef} className="flex items-center gap-2 flex-wrap">
+                        <svg
+                          width="14"
+                          height="14"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="#2563eb"
+                          strokeWidth="2.5"
+                          className="shrink-0"
+                        >
+                          <polyline points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+                        </svg>
+                        <span className="text-[13px] font-bold text-zinc-200 shrink-0">
+                          Active Filters
+                        </span>
+                        <span className="text-[11px] font-semibold text-[var(--brand-fg)] bg-emerald-500/10 border border-emerald-500/20 rounded-full px-2 py-0.5 shrink-0">
+                          {activeFilterChips.length}
+                        </span>
+                        {/* Toggle next to "Active Filters" — except in inline-expanded mode,
                   where it follows the chips instead. */}
-                      {!inlineExpanded && toggleBtn}
-                      {/* Inline chips (one row) + trailing toggle */}
-                      {inlineExpanded && (
-                        <>
-                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                            {chipEls}
-                          </div>
-                          {toggleBtn}
-                        </>
-                      )}
-                      <div className="ml-auto shrink-0">{clearBtn}</div>
-                    </div>
+                        {!inlineExpanded && toggleBtn}
+                        {/* Inline chips (one row) + trailing toggle */}
+                        {inlineExpanded && (
+                          <>
+                            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                              {chipEls}
+                            </div>
+                            {toggleBtn}
+                          </>
+                        )}
+                        <div className="ml-auto shrink-0">{clearBtn}</div>
+                      </div>
 
-                    {/* Compact mode: full chip list revealed below on Show */}
-                    {isCompact && expanded && (
-                      <div className="flex flex-wrap gap-1.5 mt-2">{chipEls}</div>
+                      {/* Compact mode: full chip list revealed below on Show */}
+                      {isCompact && expanded && (
+                        <div className="flex flex-wrap gap-1.5 mt-2">{chipEls}</div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+            {isAnalytics && (
+              <nav className="report-jump-nav" aria-label="Analytics sections">
+                <a href="#analytics">Performance</a>
+                <a href="#report-periods">Period breakdown</a>
+                <a href="#report-breakdown">
+                  {getConnector(activeConnector).primaryLabel} breakdown
+                </a>
+              </nav>
+            )}
+            {isAnalytics && (
+              <SavedReports
+                key={activeConnector}
+                connector={activeConnector}
+                view={{ start: rangeStart, end: rangeEnd, granularity, metric: chartMetricKey }}
+                onApply={(view) => {
+                  setRangeStart(view.start);
+                  setRangeEnd(view.end);
+                  setGranularity(view.granularity);
+                  setChartMetric(view.metric);
+                  setActiveTab(0);
+                  setHiddenSeries(new Set());
+                }}
+              />
+            )}
+            {windsorError && !isWindsorLoading && (
+              <div className="workspace-data-error" role="status">
+                <div>
+                  <strong>
+                    {windsorError.includes("not configured")
+                      ? "Connect a data source"
+                      : "Some data could not load"}
+                  </strong>
+                  <p>{windsorError}</p>
+                </div>
+                {windsorError.includes("not configured") ? (
+                  <Link className="workspace-control" href="/data-sources">
+                    Data sources
+                  </Link>
+                ) : (
+                  <button className="workspace-control" type="button" onClick={retryData}>
+                    Retry
+                  </button>
+                )}
+              </div>
+            )}
+            <div
+              className={`kpi-grid mb-[15px] grid grid-cols-2 gap-3 @[760px]:grid-cols-4 ${fullDashboard && !isAnalytics && !isAudience && visibleKpis.length > 4 ? "@[1120px]:grid-cols-8" : ""}`}
+            >
+              {visibleKpis.map((k) => {
+                // When a secondary cross-filter is active (a Device / Search Term
+                // / Time-of-Day selection, e.g. from the optimizer's "Explore in
+                // Dashboard"), crossFilterData IS the scoped set — already
+                // intersected with any campaign selection. dynKpis, by contrast,
+                // sums the selected CAMPAIGNS across every sub-dimension, so it
+                // would show the campaign totals while the tables and charts show
+                // the filtered subset. Prefer realKpis (crossFilterData) then, so
+                // every card matches the rest of the dashboard.
+                const crossActive = !!(crossFilterData && crossFilterData.length > 0);
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                const dyn = crossActive ? undefined : (dynKpis?.[k.idx] as any);
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                const real = realKpis?.[k.idx] as any;
+                const src = dyn ?? real;
+                // Sparkline follows the same scope as the value: the selected rows'
+                // series when a selection/filter is active, else the account series.
+                const spark = dyn?.spark ?? real?.spark ?? [];
+                // An admin-chosen Value Format overrides the slot's own formatting —
+                // reformat the same raw number instead of the pre-built string.
+                const raw = dyn?.raw ?? real?.raw;
+                const value =
+                  k.format && typeof raw === "number"
+                    ? k.format === "currency"
+                      ? fmtCurrency(raw)
+                      : k.format === "percent"
+                        ? fmtPct(raw)
+                        : fmtNum(raw)
+                    : (src?.value ?? "—");
+                return (
+                  <KpiCard
+                    key={k.label}
+                    label={k.label}
+                    shortLabel={k.shortLabel}
+                    icon={k.icon}
+                    value={value}
+                    delta={src?.delta ?? "—"}
+                    up={src?.up ?? true}
+                    spark={spark}
+                    desc={k.desc}
+                    hoverFmt={real?.hoverFmt ?? k.hoverFmt}
+                  />
+                );
+              })}
+            </div>
+            {!isAudience && (
+              <div className={isAnalytics ? "workspace-analytics-grid" : undefined}>
+                <section
+                  id="analytics"
+                  className="card-elevate scroll-mt-20 p-[18px] mb-[14px] min-w-0"
+                  aria-label="Analytics"
+                >
+                  <div className="flex items-start justify-between gap-3 mb-4">
+                    <div>
+                      <h2 className="text-[12px] font-semibold">Performance over time</h2>
+                      <p className="mt-1 text-[10px] text-zinc-400">
+                        {getConnector(activeConnector).label} · {chartMetricLabel}
+                      </p>
+                    </div>
+                    {!isAnalytics && (
+                      <Link className="workspace-control" href="?report=analytics">
+                        View report →
+                      </Link>
                     )}
                   </div>
-                </div>
-              );
-            })()}
-          {/* Chart card. Desktop padding per the Figma spec: 16px top, 24px sides,
-          ~0 bottom (the inner blocks carry their own bottom spacing). */}
-          <div className="card-elevate rounded-2xl p-3 sm:px-6 sm:pt-4 sm:pb-0 mb-5 min-w-0">
-            <div className="px-1 pb-4 mb-1 border-b border-zinc-800/60">
-              {/* 8-in-a-row only when there's room. With the AI panel open the content is
-          ~456px narrower, so stay at 4 columns (two rows) to keep the values
-          readable instead of squeezing 8 cards and clipping the numbers. */}
-              {/* Container-query driven: 8 KPIs stay in one row whenever the available
-          width (which already accounts for the open AI panel) genuinely fits
-          them; only then does it wrap to two rows of 4. */}
-              <div
-                className={`kpi-grid grid grid-cols-4 gap-2 sm:gap-3 ${visibleKpis.length > 4 ? "@[960px]:grid-cols-8" : ""}`}
-              >
-                {visibleKpis.map((k) => {
-                  // When a secondary cross-filter is active (a Device / Search Term
-                  // / Time-of-Day selection, e.g. from the optimizer's "Explore in
-                  // Dashboard"), crossFilterData IS the scoped set — already
-                  // intersected with any campaign selection. dynKpis, by contrast,
-                  // sums the selected CAMPAIGNS across every sub-dimension, so it
-                  // would show the campaign totals while the tables and charts show
-                  // the filtered subset. Prefer realKpis (crossFilterData) then, so
-                  // every card matches the rest of the dashboard.
-                  const crossActive = !!(crossFilterData && crossFilterData.length > 0);
-                  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                  const dyn = crossActive ? undefined : (dynKpis?.[k.idx] as any);
-                  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                  const real = realKpis?.[k.idx] as any;
-                  const src = dyn ?? real;
-                  // Sparkline follows the same scope as the value: the selected rows'
-                  // series when a selection/filter is active, else the account series.
-                  const spark = dyn?.spark ?? real?.spark ?? [];
-                  // An admin-chosen Value Format overrides the slot's own formatting —
-                  // reformat the same raw number instead of the pre-built string.
-                  const raw = dyn?.raw ?? real?.raw;
-                  const value =
-                    k.format && typeof raw === "number"
-                      ? k.format === "currency"
-                        ? fmtCurrency(raw)
-                        : k.format === "percent"
-                          ? fmtPct(raw)
-                          : fmtNum(raw)
-                      : (src?.value ?? "—");
-                  return (
-                    <KpiCard
-                      key={k.label}
-                      label={k.label}
-                      shortLabel={k.shortLabel}
-                      icon={k.icon}
-                      iconColor={k.iconColor}
-                      value={value}
-                      delta={src?.delta ?? "—"}
-                      up={src?.up ?? true}
-                      spark={spark}
-                      desc={k.desc}
-                      hoverFmt={real?.hoverFmt ?? k.hoverFmt}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-            {/* Tabs row. Two things must hold at once:
-              1) the active tab's 2px underline merges with the bottom divider, and
-              2) the Ask Forge AI button is vertically CENTRED in the row.
-            We get both with: the tabs wrapper is `self-stretch` + `items-stretch`, so
-            the tab buttons always fill the full row height and their `border-b-2 -mb-px`
-            underline lands exactly on the container's `border-b` (no float, regardless
-            of the AI button height or overflow-x-auto). The AI button is `self-center`.
-            `py-3` keeps the row compact (the card already supplies the 16px top space
-            from the Figma spec) while the AI pill still reads as centred. */}
-            <div className="flex items-center justify-between gap-3 mb-3 sm:mb-5 min-w-0">
-              {/* Tab buttons on ALL devices. The buttons fill the row height
+                  <div className="flex items-center justify-between gap-3 mb-2 min-w-0">
+                    {/* Tab buttons on ALL devices. The buttons fill the row height
               (items-stretch) so their border-b-2 -mb-px underline lands exactly on
               the divider and the label sits vertically centred.
               Mobile spreads the tabs full-width only when there are enough of them
@@ -5010,202 +5368,257 @@ export default function DashboardView() {
               (GA4, Shopify) left-aligns instead — justify-between would otherwise
               pin the first and last to opposite edges with a gap of dead space
               between them, which reads as a layout bug rather than a choice. */}
-              <div
-                className={`flex items-center gap-1 bg-zinc-800/50 rounded-xl p-1 ${visibleTabs.length >= 4 ? "justify-between" : "justify-start"} sm:justify-start flex-1 overflow-x-auto scrollbar-none min-w-0`}
-              >
-                {visibleTabs.map(({ label: t, idx: i }) => {
-                  const tabIcon = TAB_ICONS[i];
-                  const active = activeTab === i;
-                  return (
-                    <button
-                      key={t}
-                      onClick={() => setActiveTab(i)}
-                      className={`flex items-center gap-1.5 sm:gap-2 px-3 py-2 rounded-xl text-[13px] sm:text-[14px] leading-none font-medium transition whitespace-nowrap tracking-[-0.2px] cursor-pointer ${
-                        active
-                          ? "bg-zinc-900 text-[var(--brand-fg)] shadow-sm"
-                          : "text-zinc-400 hover:text-zinc-300"
-                      }`}
+                    <div
+                      className={`flex items-center gap-1 bg-zinc-800/30 rounded-md p-1 ${visibleTabs.length >= 4 ? "justify-between" : "justify-start"} sm:justify-start flex-1 overflow-x-auto scrollbar-none min-w-0`}
                     >
-                      <span className="shrink-0 flex items-center [&>svg]:size-4 sm:[&>svg]:size-5">
-                        {tabIcon}
-                      </span>
-                      {/* Mobile shortens "Profit & Loss" → "P&L". */}
-                      {i === 2 ? (
-                        <>
-                          <span className="sm:hidden">P&amp;L</span>
-                          <span className="hidden sm:inline">{t}</span>
-                        </>
-                      ) : (
-                        t
-                      )}
-                    </button>
-                  );
-                })}
+                      {visibleTabs.map(({ label: t, idx: i }) => {
+                        const tabIcon = TAB_ICONS[i];
+                        const active = activeTab === i;
+                        return (
+                          <button
+                            key={t}
+                            onClick={() => setActiveTab(i)}
+                            className={`flex items-center gap-1.5 sm:gap-2 px-2.5 py-1.5 rounded-md text-[11px] leading-none font-medium transition whitespace-nowrap cursor-pointer ${
+                              active
+                                ? "bg-zinc-900 text-[var(--brand-fg)] shadow-sm"
+                                : "text-zinc-400 hover:text-zinc-300"
+                            }`}
+                          >
+                            <span className="shrink-0 flex items-center [&>svg]:size-3.5">
+                              {tabIcon}
+                            </span>
+                            {/* Mobile shortens "Profit & Loss" → "P&L". */}
+                            {i === 2 ? (
+                              <>
+                                <span className="sm:hidden">P&amp;L</span>
+                                <span className="hidden sm:inline">{t}</span>
+                              </>
+                            ) : (
+                              t
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Tab content with charts */}
+                  <TabContent
+                    key={isAnalytics ? "analytics" : fullDashboard ? "full" : "smart"}
+                    detailed={isAnalytics || fullDashboard}
+                    activeTab={activeTab}
+                    isMobile={isMobile}
+                    isLoading={isWindsorLoading || dimensionBarLoading}
+                    hasRecords={chartHasRecords}
+                    aggregatedBarData={aggregatedBarData}
+                    chartSeries={filteredChartSeries}
+                    chartMetric={chartMetricKey}
+                    chartMetricLabel={chartMetricLabel}
+                    chartMetricIsMoney={chartMetricIsMoney}
+                    chartGroupBy={chartGroupBy}
+                    chartMetricOpen={chartMetricOpen}
+                    chartGroupByOpen={chartGroupByOpen}
+                    hiddenSeries={hiddenSeries}
+                    othersNames={othersNames}
+                    rowTypeFilter={effectiveRowTypeFilter}
+                    renderTotalLabelChart={renderTotalLabelChart}
+                    CHART_METRICS={chartMetricOptions}
+                    CHART_GROUPBY={chartGroupByOptions}
+                    groupByLabel={groupByLabel}
+                    onChartMetricChange={(m) => {
+                      setChartMetric(m);
+                      setHiddenSeries(new Set());
+                    }}
+                    onChartGroupByChange={(g) => {
+                      setChartGroupBy(g);
+                      setHiddenSeries(new Set());
+                    }}
+                    onChartMetricOpenChange={setChartMetricOpen}
+                    onChartGroupByOpenChange={setChartGroupByOpen}
+                    onToggleSeries={toggleSeries}
+                    onClearRowFilter={() => clearFilter("campaign_selected")}
+                    aggregatedAdPerfData={aggregatedAdPerfData}
+                    hiddenAdPerf={hiddenAdPerf}
+                    renderConvLabel={renderConvLabel}
+                    renderLossTopLabel={renderLossTopLabel}
+                    onHiddenAdPerfChange={setHiddenAdPerf}
+                    aggregatedPlData={aggregatedPlData}
+                    hiddenPL={hiddenPL}
+                    dates={dates}
+                    onHiddenPLChange={setHiddenPL}
+                    buildSegData={buildSegData}
+                    segDateFrom={effectiveDateFrom}
+                    segDateTo={effectiveDateTo}
+                    chartKey={chartKey}
+                    granularity={granularity}
+                    granularityOpen={granularityOpen}
+                    onGranularityChange={setGranularity}
+                    onGranularityOpenChange={setGranularityOpen}
+                    timelineOpen={timelineOpen}
+                    customEvents={timelineEvents}
+                    autoSourceLabel={getConnector(activeConnector).label}
+                    onToggleTimeline={() => setTimelineOpen(!timelineOpen)}
+                    onAddEvent={() => {
+                      setEditingEventId(null);
+                      setAddEventOpen(true);
+                      setEvtType("promotions");
+                      setEvtStartDate(new Date(rangeEnd).toISOString().split("T")[0]);
+                      setEvtEndDate("");
+                      setEvtTitle("");
+                      setEvtDesc("");
+                    }}
+                    onDeleteEvent={handleDeleteEvent}
+                    onEditEvent={(m) =>
+                      openEditEvent({
+                        id: m.id,
+                        category: m.type,
+                        type: null,
+                        startDate: m.startDate,
+                        endDate: m.endDate ?? "",
+                        title: m.title,
+                        desc: m.desc ?? "",
+                      } as CustomEvent)
+                    }
+                  />
+                </section>
+                {isAnalytics && (
+                  <SourceBreakdown
+                    key={activeConnector}
+                    connector={activeConnector}
+                    rows={filtered}
+                    loading={isWindsorLoading || crossFilterLoading}
+                  />
+                )}
               </div>
-              {/* Inline AI button — desktop/tablet only (mobile uses the floating AI
-              button). Greys out (inactive) while the panel is open; returns to active
-              when closed. The outer transparent cell stretches to the full row height
-              and `items-center` vertically centres the gradient pill. */}
-            </div>
+            )}
 
-            {/* Tab content with charts */}
-            <TabContent
-              activeTab={activeTab}
-              isMobile={isMobile}
-              isLoading={isWindsorLoading || dimensionBarLoading}
-              hasRecords={chartHasRecords}
-              aggregatedBarData={aggregatedBarData}
-              chartSeries={filteredChartSeries}
-              chartMetric={chartMetricKey}
-              chartMetricLabel={chartMetricLabel}
-              chartMetricIsMoney={chartMetricIsMoney}
-              chartGroupBy={chartGroupBy}
-              chartMetricOpen={chartMetricOpen}
-              chartGroupByOpen={chartGroupByOpen}
-              hiddenSeries={hiddenSeries}
-              othersNames={othersNames}
-              rowTypeFilter={effectiveRowTypeFilter}
-              renderTotalLabelChart={renderTotalLabelChart}
-              CHART_METRICS={chartMetricOptions}
-              CHART_GROUPBY={chartGroupByOptions}
-              groupByLabel={groupByLabel}
-              onChartMetricChange={(m) => {
-                setChartMetric(m);
-                setHiddenSeries(new Set());
-              }}
-              onChartGroupByChange={(g) => {
-                setChartGroupBy(g);
-                setHiddenSeries(new Set());
-              }}
-              onChartMetricOpenChange={setChartMetricOpen}
-              onChartGroupByOpenChange={setChartGroupByOpen}
-              onToggleSeries={toggleSeries}
-              onClearRowFilter={() => clearFilter("campaign_selected")}
-              aggregatedAdPerfData={aggregatedAdPerfData}
-              hiddenAdPerf={hiddenAdPerf}
-              renderConvLabel={renderConvLabel}
-              renderLossTopLabel={renderLossTopLabel}
-              onHiddenAdPerfChange={setHiddenAdPerf}
-              aggregatedPlData={aggregatedPlData}
-              hiddenPL={hiddenPL}
-              dates={dates}
-              onHiddenPLChange={setHiddenPL}
-              buildSegData={buildSegData}
-              segDateFrom={effectiveDateFrom}
-              segDateTo={effectiveDateTo}
-              chartKey={chartKey}
-              granularity={granularity}
-              granularityOpen={granularityOpen}
-              onGranularityChange={setGranularity}
-              onGranularityOpenChange={setGranularityOpen}
-              timelineOpen={timelineOpen}
-              customEvents={timelineEvents}
-              autoSourceLabel={getConnector(activeConnector).label}
-              onToggleTimeline={() => setTimelineOpen(!timelineOpen)}
-              onAddEvent={() => {
-                setEditingEventId(null);
-                setAddEventOpen(true);
-                setEvtType("promotions");
-                setEvtStartDate(new Date(rangeEnd).toISOString().split("T")[0]);
-                setEvtEndDate("");
-                setEvtTitle("");
-                setEvtDesc("");
-              }}
-              onDeleteEvent={handleDeleteEvent}
-              onEditEvent={(m) =>
-                openEditEvent({
-                  id: m.id,
-                  category: m.type,
-                  type: null,
-                  startDate: m.startDate,
-                  endDate: m.endDate ?? "",
-                  title: m.title,
-                  desc: m.desc ?? "",
-                } as CustomEvent)
-              }
-            />
-          </div>
-
-          {/* Primary ("hero") table. Built-in default = CampaignTable, bound to
+            {isAnalytics && (
+              <TrendBreakdown
+                key={`${activeConnector}:${chartMetricKey}:${granularity}:${effectiveDateFrom}:${effectiveDateTo}`}
+                rows={
+                  chartHasRecords && !isWindsorLoading
+                    ? (aggregatedBarData as { date: string; visibleTotal: number }[])
+                    : []
+                }
+                label={chartMetricLabel}
+                money={chartMetricIsMoney}
+                granularity={granularity}
+              />
+            )}
+            <div id="report-breakdown" className="scroll-mt-20">
+              {isAnalytics && (
+                <header className="report-section-heading px-0">
+                  <div>
+                    <h2>Source tables</h2>
+                    <p>
+                      Compare {getConnector(activeConnector).primaryLabel.toLowerCase()} results for{" "}
+                      {getConnector(activeConnector).label}.
+                    </p>
+                  </div>
+                </header>
+              )}
+              {/* Primary ("hero") table. Built-in default = CampaignTable, bound to
           this connector's own primaryDimension — unchanged from before an
           admin could swap this slot. An admin can instead promote a different
           dimension or an existing Table Widget into this position (purely
           visual — cross-filtering/KPI computation still pivot on the
           connector's actual primaryDimension either way, see
           ConnectorConfig.primaryTableSource in @/lib/connectors). */}
-          {primaryTableSource?.type === "dimension" ? (
-            <PerformanceTable
-              title={
-                primaryCustomLabel?.trim() ||
-                primaryTableSourceDimensionDef?.label ||
-                primaryTableSource.key
-              }
-              dimensionLabel={primaryTableSourceDimensionDef?.singular ?? primaryTableSource.key}
-              dimensionKey={primaryTableSource.key}
-              dateFrom={effectiveDateFrom}
-              dateTo={effectiveDateTo}
-              rangeLabel={`${fmtMs(rangeStart)} – ${fmtMs(rangeEnd)}`}
-              isVisible
-            />
-          ) : primaryTableSource?.type === "widget" && primaryTableWidgetConfig ? (
-            <ConfigurableTableWidget
-              config={primaryTableWidgetConfig}
-              dateFrom={effectiveDateFrom}
-              dateTo={effectiveDateTo}
-              rangeLabel={`${fmtMs(rangeStart)} – ${fmtMs(rangeEnd)}`}
-              isVisible
-            />
-          ) : (
-            <CampaignTable
-              filtered={filtered}
-              currentRows={currentRows}
-              page={page}
-              rowsPerPage={rowsPerPage}
-              totalPages={totalPages}
-              sortCol={sortCol}
-              sortDir={sortDir}
-              typeFilter={typeFilter}
-              types={types}
-              namesCollapsed={namesCollapsed}
-              expandedNameIdx={expandedNameIdx}
-              isMobile={isMobile}
-              heatCols={heatCols}
-              tableTotals={tableTotals}
-              rangeStart={rangeStart}
-              rangeEnd={rangeEnd}
-              fmtMs={fmtMs}
-              onSort={handleSort}
-              onTypeFilter={setTypeFilter}
-              onPageChange={setPage}
-              onRowsPerPageChange={setRowsPerPage}
-              onNamesCollapsedChange={setNamesCollapsed}
-              onExpandedNameIdxChange={setExpandedNameIdx}
-              campaignDropdownOpen={campaignDropdownOpen}
-              campaignSearch={campaignSearch}
-              onCampaignDropdownOpen={setCampaignDropdownOpen}
-              onCampaignSearchChange={setCampaignSearch}
-              statusFilter={statusFilter}
-              onStatusFilter={setStatusFilter}
-              metricFilter={metricFilter}
-              onMetricFilter={setMetricFilter}
-              crossFilterCampaigns={crossFilterCampaigns}
-              primaryLabel={
-                primaryCustomLabel?.trim() || getConnector(activeConnector).primaryLabel
-              }
-              hasCost={getConnector(activeConnector).hasCost}
-              metricCols={primaryTableMetricCols}
-            />
-          )}
+              {!isAudience &&
+                (primaryTableSource?.type === "dimension" ? (
+                  <PerformanceTable
+                    title={
+                      primaryCustomLabel?.trim() ||
+                      primaryTableSourceDimensionDef?.label ||
+                      primaryTableSource.key
+                    }
+                    dimensionLabel={
+                      primaryTableSourceDimensionDef?.singular ?? primaryTableSource.key
+                    }
+                    dimensionKey={primaryTableSource.key}
+                    dateFrom={effectiveDateFrom}
+                    dateTo={effectiveDateTo}
+                    rangeLabel={`${fmtMs(rangeStart)} – ${fmtMs(rangeEnd)}`}
+                    isVisible
+                  />
+                ) : primaryTableSource?.type === "widget" && primaryTableWidgetConfig ? (
+                  <ConfigurableTableWidget
+                    config={primaryTableWidgetConfig}
+                    dateFrom={effectiveDateFrom}
+                    dateTo={effectiveDateTo}
+                    rangeLabel={`${fmtMs(rangeStart)} – ${fmtMs(rangeEnd)}`}
+                    isVisible
+                  />
+                ) : (
+                  <CampaignTable
+                    filtered={filtered}
+                    currentRows={currentRows}
+                    page={page}
+                    rowsPerPage={rowsPerPage}
+                    totalPages={totalPages}
+                    sortCol={sortCol}
+                    sortDir={sortDir}
+                    typeFilter={typeFilter}
+                    types={types}
+                    namesCollapsed={namesCollapsed}
+                    expandedNameIdx={expandedNameIdx}
+                    isMobile={isMobile}
+                    heatCols={heatCols}
+                    tableTotals={tableTotals}
+                    rangeStart={rangeStart}
+                    rangeEnd={rangeEnd}
+                    fmtMs={fmtMs}
+                    onSort={handleSort}
+                    onTypeFilter={setTypeFilter}
+                    onPageChange={setPage}
+                    onRowsPerPageChange={setRowsPerPage}
+                    onNamesCollapsedChange={setNamesCollapsed}
+                    onExpandedNameIdxChange={setExpandedNameIdx}
+                    campaignDropdownOpen={campaignDropdownOpen}
+                    campaignSearch={campaignSearch}
+                    onCampaignDropdownOpen={setCampaignDropdownOpen}
+                    onCampaignSearchChange={setCampaignSearch}
+                    statusFilter={statusFilter}
+                    onStatusFilter={setStatusFilter}
+                    metricFilter={metricFilter}
+                    onMetricFilter={setMetricFilter}
+                    crossFilterCampaigns={crossFilterCampaigns}
+                    primaryLabel={
+                      primaryCustomLabel?.trim() || getConnector(activeConnector).primaryLabel
+                    }
+                    hasCost={getConnector(activeConnector).hasCost}
+                    metricCols={primaryTableMetricCols}
+                  />
+                ))}
 
-          {/* Deep Dive — 10 dimension tables */}
-          <ExtendedAnalytics
-            dateFrom={new Date(rangeStart).toISOString().slice(0, 10)}
-            dateTo={new Date(rangeEnd).toISOString().slice(0, 10)}
-            effectiveDateFrom={effectiveDateFrom}
-            effectiveDateTo={effectiveDateTo}
-            rangeLabel={`${fmtMs(rangeStart)} – ${fmtMs(rangeEnd)}`}
-          />
-        </div>
+              <ExtendedAnalytics
+                key={
+                  isAudience
+                    ? "audience"
+                    : isAnalytics
+                      ? "analytics"
+                      : fullDashboard
+                        ? "full"
+                        : "overview"
+                }
+                report={
+                  isAudience
+                    ? "audience"
+                    : isAnalytics
+                      ? "analytics"
+                      : fullDashboard
+                        ? "full"
+                        : "overview"
+                }
+                dateFrom={new Date(rangeStart).toISOString().slice(0, 10)}
+                dateTo={new Date(rangeEnd).toISOString().slice(0, 10)}
+                effectiveDateFrom={effectiveDateFrom}
+                effectiveDateTo={effectiveDateTo}
+                rangeLabel={`${fmtMs(rangeStart)} – ${fmtMs(rangeEnd)}`}
+              />
+            </div>
+          </div>
+        )}
 
         {/* ── Add Custom Event Modal ── */}
         {addEventOpen && (
@@ -5238,12 +5651,57 @@ export default function DashboardView() {
           />
         )}
 
-        {/* Floating AI button (chat-widget style). Shown on any device once the inline
-          AI button scrolls out of view (the inline button is now rendered on mobile
-          too). Hidden while the panel is open. Badge = active selections/filters. */}
+        {/* ── Ask Forge AI Sidebar ── */}
+        <AiSidebar
+          aiOpen={aiOpen}
+          aiInput={aiInput}
+          aiMsgs={aiMsgs}
+          aiLoading={aiLoading}
+          aiScrollRef={aiScrollRef as React.RefObject<HTMLDivElement>}
+          mode={aiMode}
+          dateRangeLabel={`${fmtMs(rangeStart)} – ${fmtMs(rangeEnd)}`}
+          selectionChips={aiSelectionChips}
+          dataIncluded={
+            activeConnector === "google_ads"
+              ? [
+                  "Campaigns",
+                  "Ad Groups",
+                  "Keywords",
+                  "Search Terms",
+                  "Devices",
+                  "Audiences",
+                  "Geography",
+                  "Time",
+                ]
+              : [...getConnector(activeConnector).dimensions.map((d) => d.singular), "Time"]
+          }
+          insights={aiInsights}
+          insightsLoading={aiInsightsLoading}
+          suggestedQuestions={aiSuggestedQuestions}
+          focusQuestion={aiFocusQuestion}
+          onClose={() => setAiOpen(false)}
+          onInputChange={setAiInput}
+          onSendMsg={sendAiMsg}
+          onTogglePin={toggleAiPin}
+          onApplyFilter={applyFilterAction}
+          onAnalyze={(q, instr) => {
+            // The "Analyze …" button relabels itself for the current selection
+            // but passed no focus, so both the header and the request always
+            // said "full account" — the analysis wasn't told to concentrate on
+            // what the user had picked.
+            const focus =
+              q ?? (aiMode === "selection" ? "Analyze the current selection" : undefined);
+            setAiFocusQuestion(focus ?? "Analyze full account");
+            loadInsights(focus, instr);
+          }}
+          currentSessionId={currentSessionId}
+          onNewChat={newChat}
+          onLoadSession={loadChatSession}
+          onDeleteSession={deleteSession}
+        />
 
         {/* ── Mobile Date Picker Modal ── */}
-        {datePickerOpen && (
+        {datePickerOpen && isMobile && (
           <MobileDatePicker
             pickerTempStart={pickerTempStart}
             pickerTempEnd={pickerTempEnd}

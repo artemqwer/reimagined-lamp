@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useRef, useState, useEffect, useCallback } from "react";
+import { popupPosition } from "@/components/popupPosition";
 import { createPortal } from "react-dom";
 import { SortIcon } from "./ChartPrimitives";
 import { StatusIndicator } from "./StatusIndicator";
@@ -235,22 +236,9 @@ export default function CampaignTable({
   // left edge to keep the full width on-screen, and flip above the trigger when
   // there isn't enough room below. maxHeight lets the body scroll if still tall.
   const computePos = (btn: HTMLButtonElement | null, width: number, estHeight: number) => {
-    if (!btn) return { top: 0, left: 0, maxHeight: 480 };
-    const r = btn.getBoundingClientRect();
-    const m = 8;
-    const left = Math.max(m, Math.min(r.left, window.innerWidth - width - m));
-    const spaceBelow = window.innerHeight - r.bottom - m;
-    const spaceAbove = r.top - m;
-    let top: number;
-    let maxHeight: number;
-    if (spaceBelow >= estHeight || spaceBelow >= spaceAbove) {
-      top = r.bottom + 6;
-      maxHeight = spaceBelow - 6;
-    } else {
-      maxHeight = spaceAbove - 6;
-      top = Math.max(m, r.top - 6 - Math.min(estHeight, maxHeight));
-    }
-    return { top, left, maxHeight: Math.max(180, maxHeight) };
+    return btn
+      ? popupPosition(btn.getBoundingClientRect(), width, estHeight)
+      : { top: 0, left: 0, maxHeight: 0 };
   };
 
   const updatePositions = useCallback(() => {
@@ -573,7 +561,7 @@ export default function CampaignTable({
                     }}
                     className={`border-t border-zinc-800 cursor-pointer group transition-colors duration-150 ${
                       isSelected
-                        ? "bg-[var(--brand)]/10"
+                        ? "workspace-table-row-selected"
                         : isDimmed
                           ? "opacity-50 hover:opacity-80"
                           : "hover:bg-[var(--brand)]/10"
@@ -916,7 +904,7 @@ export default function CampaignTable({
                 }}
               />
               <div
-                className="fixed w-65 glass rounded-xl shadow-xl z-130 flex flex-col overflow-hidden"
+                className="workspace-viewport-popup fixed w-65 glass rounded-xl shadow-xl z-130 flex flex-col overflow-hidden"
                 style={{
                   top: campaignDropdownPos.top,
                   left: campaignDropdownPos.left,
@@ -1051,7 +1039,7 @@ export default function CampaignTable({
             <>
               <div className="fixed inset-0 z-125" onClick={() => setFilterDropdownOpen(false)} />
               <div
-                className="fixed w-72 glass rounded-xl shadow-xl z-130 p-3 space-y-3 overflow-y-auto"
+                className="workspace-viewport-popup fixed w-72 glass rounded-xl shadow-xl z-130 p-3 space-y-3 overflow-y-auto"
                 style={{
                   top: filterDropdownPos.top,
                   left: filterDropdownPos.left,

@@ -1,5 +1,6 @@
 "use client";
 
+import WorkspaceHeading from "@/components/WorkspaceHeading";
 import { useState, useEffect, useCallback } from "react";
 import { createClient } from "@/lib/supabase";
 import {
@@ -80,6 +81,7 @@ const comingSoon = [
 ];
 
 export default function DataSourcesPage() {
+  const [sourceSearch, setSourceSearch] = useState("");
   const [toast, setToast] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   // The Google Ads co-user account bound via the legacy windsor_account_id field
@@ -127,15 +129,27 @@ export default function DataSourcesPage() {
     });
   }, []);
 
+  const query = sourceSearch.trim().toLowerCase();
+  const availableConnectors = WINDSOR_CONNECTORS.filter((source) =>
+    source.name.toLowerCase().includes(query),
+  );
+  const availableCustom = customIds.filter((id) =>
+    CONNECTORS[id].label.toLowerCase().includes(query),
+  );
+  const upcomingConnectors = comingSoon.filter((source) =>
+    source.name.toLowerCase().includes(query),
+  );
+
   return (
-    <div className="px-4 sm:px-8 py-6 sm:py-8">
+    <div className="workspace-page">
       {/* Toast */}
       {toast && (
         <div
-          className={`fixed top-5 right-5 z-500 flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg text-[13px] font-medium transition-all ${
+          role="status"
+          className={`workspace-toast fixed z-500 flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg text-[13px] font-medium transition-all ${
             toast.type === "success"
-              ? "bg-green-500/10 border border-green-500/20 text-green-700"
-              : "bg-red-500/10 border border-red-500/20 text-red-700"
+              ? "bg-green-500/10 border border-green-500/20 text-emerald-300"
+              : "bg-red-500/10 border border-red-500/20 text-red-300"
           }`}
         >
           {toast.type === "success" ? (
@@ -167,20 +181,32 @@ export default function DataSourcesPage() {
         </div>
       )}
 
-      <h1 className="text-[22px] font-bold text-zinc-100 mb-1">Pipelines</h1>
-      <p className="text-[13px] text-zinc-400 mb-8">
-        Connect your advertising platforms to start tracking performance
-      </p>
+      <WorkspaceHeading
+        title="Pipelines"
+        description="Connect platforms and manage the accounts supplying your reports."
+        actions={
+          <input
+            aria-label="Search data sources"
+            placeholder="Search providers…"
+            value={sourceSearch}
+            onChange={(event) => setSourceSearch(event.currentTarget.value)}
+            className="workspace-input px-3 py-2 text-[12px] max-w-full"
+          />
+        }
+      />
 
       {/* More sources via Windsor — Meta / GA4 / Shopify / Google Ads, all through
           the same one-click co-user flow. Connecting authorizes the client's own
           account into the central Windsor workspace; the dashboard then rebuilds. */}
-      <div className="mb-8">
-        <p className="text-[11px] font-bold text-zinc-500 uppercase tracking-widest mb-3">
-          More sources
-        </p>
+      <div className="workspace-page-section">
+        <p className="workspace-section-title">Available sources</p>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {WINDSOR_CONNECTORS.map((wc) => {
+          {availableConnectors.length === 0 && availableCustom.length === 0 && (
+            <p className="card-elevate p-4 text-[12px] text-zinc-400">
+              No available providers match your search.
+            </p>
+          )}
+          {availableConnectors.map((wc) => {
             const c = CONNECTORS[wc.id];
             const ds = c.windsorSource;
             // Google Ads may still be bound via the legacy single-account field.
@@ -204,7 +230,7 @@ export default function DataSourcesPage() {
               />
             );
           })}
-          {customIds.map((id) => {
+          {availableCustom.map((id) => {
             const c = CONNECTORS[id];
             const ds = c.windsorSource;
             return (
@@ -225,34 +251,35 @@ export default function DataSourcesPage() {
         </div>
       </div>
 
-      {/* Coming Soon */}
-      <div>
-        <p className="text-[11px] font-bold text-zinc-500 uppercase tracking-widest mb-3">
-          Coming Soon
-        </p>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {comingSoon.map((c) => (
-            <div key={c.id} className="card-elevate rounded-2xl shadow-sm p-5 opacity-60">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-zinc-900 flex items-center justify-center shrink-0">
-                    {c.icon}
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-[14px] font-semibold text-zinc-400">{c.name}</h3>
-                      <span className="text-[10px] font-bold text-zinc-500 bg-zinc-800 px-2 py-0.5 rounded-full uppercase tracking-wide">
-                        Coming soon
-                      </span>
+      {upcomingConnectors.length > 0 && (
+        <div className="workspace-page-section">
+          <p className="workspace-section-title">Coming soon</p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {upcomingConnectors.map((c) => (
+              <div key={c.id} className="card-elevate rounded-2xl shadow-sm p-5 opacity-60">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-zinc-900 flex items-center justify-center shrink-0">
+                      {c.icon}
                     </div>
-                    <p className="text-[12px] text-zinc-500 leading-snug mt-0.5">{c.description}</p>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <h3 className="text-[14px] font-semibold text-zinc-400">{c.name}</h3>
+                        <span className="text-[10px] font-bold text-zinc-500 bg-zinc-800 px-2 py-0.5 rounded-full uppercase tracking-wide">
+                          Coming soon
+                        </span>
+                      </div>
+                      <p className="text-[12px] text-zinc-500 leading-snug mt-0.5">
+                        {c.description}
+                      </p>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

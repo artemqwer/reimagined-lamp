@@ -25,11 +25,26 @@ import {
 // 150s so a slow Amazon breakdown (110s abort) has headroom to map + respond.
 export const maxDuration = 150;
 
-// In-memory cache for Windsor responses (per server instance, TTL 5 min).
-// Saves repeat fetches when multiple PerformanceTables request the same dimension.
+// Short, bounded cache for repeated dashboard requests on the same server instance.
 type CacheEntry = { data: WindsorRow[]; expires: number };
 const windsorCache = new Map<string, CacheEntry>();
-const WINDSOR_CACHE_TTL_MS = 30 * 60 * 1000;
+const WINDSOR_CACHE_TTL_MS = 90_000;
+const WINDSOR_CACHE_MAX_ENTRIES = 24;
+const WINDSOR_CACHE_MAX_ROWS_PER_ENTRY = 4_000;
+
+function rememberWindsorRows(key: string, data: WindsorRow[]) {
+  windsorCache.delete(key);
+  if (data.length === 0 || data.length > WINDSOR_CACHE_MAX_ROWS_PER_ENTRY) return;
+  const now = Date.now();
+  for (const [cachedKey, entry] of windsorCache) {
+    if (entry.expires <= now) windsorCache.delete(cachedKey);
+  }
+  if (windsorCache.size >= WINDSOR_CACHE_MAX_ENTRIES) {
+    const oldest = windsorCache.keys().next().value;
+    if (oldest !== undefined) windsorCache.delete(oldest);
+  }
+  windsorCache.set(key, { data, expires: now + WINDSOR_CACHE_TTL_MS });
+}
 // De-dupe concurrent fetches for the same key: the dashboard fires many
 // parallel requests (table, dropdown, KPIs, AI) for the same dimension — share
 // one in-flight Windsor call instead of N.
@@ -378,10 +393,12 @@ export async function fetchFromWindsor(
 
   const inflight = windsorInFlight.get(cacheKey);
   if (inflight) return inflight;
-  const promise = resolveRows(apiKey, dateFrom, dateTo, groupBy, cacheKey, accountId, connector);
+  const promise = resolveRows(apiKey, dateFrom, dateTo, groupBy, accountId, connector);
   windsorInFlight.set(cacheKey, promise);
   try {
-    return await promise;
+    const rows = await promise;
+    rememberWindsorRows(cacheKey, rows);
+    return rows;
   } finally {
     windsorInFlight.delete(cacheKey);
   }
@@ -407,15 +424,8 @@ export async function refreshBQ(
   // a source too slow for that (Seller Central's first report-generating pull)
   // just times out as one counted error and is retried on the next run, by which
   // point Windsor has the report ready.
-  const rows = await doFetchFromWindsor(
-    apiKey,
-    dateFrom,
-    dateTo,
-    groupBy,
-    cacheKey,
-    accountId,
-    connector,
-  );
+  const rows = await doFetchFromWindsor(apiKey, dateFrom, dateTo, groupBy, accountId, connector);
+  rememberWindsorRows(cacheKey, rows);
   await writeWindsorRowsToBQ({ accountId, connector, groupBy, dateFrom, dateTo }, rows);
 }
 
@@ -431,7 +441,6 @@ async function resolveRows(
   dateFrom: string,
   dateTo: string,
   groupBy: WindsorGroupBy,
-  cacheKey: string,
   accountId: string | undefined,
   connector: string,
 ): Promise<WindsorRow[]> {
@@ -453,15 +462,7 @@ async function resolveRows(
     } catch {
       /* BigQuery unavailable → fall through to live Windsor */
     }
-    const live = await doFetchFromWindsor(
-      apiKey,
-      dateFrom,
-      dateTo,
-      groupBy,
-      cacheKey,
-      accountId,
-      connector,
-    );
+    const live = await doFetchFromWindsor(apiKey, dateFrom, dateTo, groupBy, accountId, connector);
     try {
       after(() => writeWindsorRowsToBQ(key, live).catch(() => {}));
     } catch {
@@ -469,7 +470,7 @@ async function resolveRows(
     }
     return live;
   }
-  return doFetchFromWindsor(apiKey, dateFrom, dateTo, groupBy, cacheKey, accountId, connector);
+  return doFetchFromWindsor(apiKey, dateFrom, dateTo, groupBy, accountId, connector);
 }
 
 async function doFetchFromWindsor(
@@ -477,7 +478,6 @@ async function doFetchFromWindsor(
   dateFrom: string,
   dateTo: string,
   groupBy: WindsorGroupBy,
-  cacheKey: string,
   accountId?: string,
   connector: string = DEFAULT_CONNECTOR,
 ): Promise<WindsorRow[]> {
@@ -803,7 +803,6 @@ async function doFetchFromWindsor(
       : undefined,
   }));
 
-  windsorCache.set(cacheKey, { data: mapped, expires: Date.now() + WINDSOR_CACHE_TTL_MS });
   if (windsorCache.size > 40) {
     const now = Date.now();
     for (const [k, v] of windsorCache.entries()) if (v.expires < now) windsorCache.delete(k);
@@ -857,7 +856,10 @@ async function handle(
   // rows so the whole dashboard renders populated for a presentation, no Windsor
   // call and no account binding needed.
   if (request.cookies.get("mf_demo")?.value === "1") {
-    return NextResponse.json({ data: mockWindsorRows(groupBy, from, to), source: "demo" });
+    return NextResponse.json({
+      data: mockWindsorRows(groupBy, from, to, connector),
+      source: "demo",
+    });
   }
 
   const cookieStore = await cookies();

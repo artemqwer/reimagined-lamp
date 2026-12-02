@@ -1,5 +1,6 @@
 "use client";
 
+import WorkspaceHeading from "@/components/WorkspaceHeading";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 
@@ -14,33 +15,51 @@ export default function InvitesPage() {
   const router = useRouter();
   const [invites, setInvites] = useState<PendingInvite[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadAttempt, retryLoad] = useState(0);
+  const [loadError, setLoadError] = useState(false);
+  const [responseError, setResponseError] = useState(false);
   const [responding, setResponding] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch("/api/team/invites")
-      .then((r) => r.json())
-      .then((j) => {
-        if (j.invites) setInvites(j.invites);
+    const controller = new AbortController();
+    fetch("/api/team/invites", { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Invitations unavailable");
+        const result = await response.json();
+        if (!controller.signal.aborted)
+          setInvites(Array.isArray(result.invites) ? result.invites : []);
       })
-      .finally(() => setLoading(false));
-  }, []);
+      .catch(() => {
+        if (!controller.signal.aborted) setLoadError(true);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [loadAttempt]);
 
   const handleRespond = async (from_id: string, action: "accept" | "decline") => {
     setResponding(from_id);
-    await fetch("/api/team/invites", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ from_id, action }),
-    });
-    setInvites((prev) => prev.filter((i) => i.from_id !== from_id));
-    setResponding(null);
-    if (action === "accept") router.push("/google-ads");
+    setResponseError(false);
+    try {
+      const response = await fetch("/api/team/invites", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ from_id, action }),
+      });
+      if (!response.ok) throw new Error("Invitation update failed");
+      setInvites((prev) => prev.filter((invite) => invite.from_id !== from_id));
+      if (action === "accept") router.push("/google-ads");
+    } catch {
+      setResponseError(true);
+    } finally {
+      setResponding(null);
+    }
   };
 
   return (
-    <div className="p-4 sm:p-6 max-w-[600px]">
-      <h1 className="text-[22px] font-bold text-zinc-100 mb-1">Invites</h1>
-      <p className="text-[14px] text-zinc-500 mb-6">Team invitations waiting for your response</p>
+    <div className="workspace-page">
+      <WorkspaceHeading title="Invitations" description="Review invitations to join a team." />
 
       {loading && (
         <div className="flex items-center gap-2 text-zinc-500 text-[14px]">
@@ -49,8 +68,29 @@ export default function InvitesPage() {
         </div>
       )}
 
-      {!loading && invites.length === 0 && (
-        <div className="card-elevate rounded-2xl shadow-sm p-10 flex flex-col items-center gap-3 text-center">
+      {!loading && loadError && (
+        <div className="workspace-data-error" role="status">
+          <span>Could not load invitations.</span>
+          <button
+            className="workspace-control"
+            onClick={() => {
+              setLoadError(false);
+              setLoading(true);
+              retryLoad((attempt) => attempt + 1);
+            }}
+          >
+            Try again
+          </button>
+        </div>
+      )}
+      {responseError && (
+        <p className="workspace-data-error" role="status">
+          Could not update the invitation. Please retry.
+        </p>
+      )}
+
+      {!loading && !loadError && invites.length === 0 && (
+        <div className="card-elevate rounded-2xl shadow-sm p-5 sm:p-10 flex flex-col items-center gap-3 text-center">
           <div className="w-12 h-12 rounded-full bg-zinc-800 flex items-center justify-center">
             <svg
               width="22"

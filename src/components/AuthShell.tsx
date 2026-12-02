@@ -13,33 +13,15 @@ const FEATURES = [
   },
   {
     title: "Goals that watch themselves",
-    body: "Watchtower flag anomalies the moment a metric drifts off plan.",
+    body: "Watchtower flags anomalies the moment a metric drifts off plan.",
   },
 ];
 
 export default function AuthShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="min-h-screen flex">
+    <div className="auth-shell min-h-dvh flex">
       {/* Brand panel */}
-      <aside className="hidden lg:flex w-[44%] max-w-[640px] shrink-0 relative overflow-hidden flex-col justify-between border-r border-zinc-800/80 bg-[linear-gradient(165deg,#04110c_0%,#0b0b0d_55%,#09090b_100%)]">
-        <div
-          aria-hidden
-          className="absolute -top-44 -left-44 w-[560px] h-[560px] rounded-full bg-emerald-500/10 blur-3xl"
-        />
-        <div
-          aria-hidden
-          className="absolute bottom-[-160px] right-[-120px] w-[420px] h-[420px] rounded-full bg-emerald-500/5 blur-3xl"
-        />
-        {/* Anvil grid: faint dot matrix */}
-        <div
-          aria-hidden
-          className="absolute inset-0 opacity-[0.35]"
-          style={{
-            backgroundImage: "radial-gradient(rgba(255,255,255,0.055) 1px, transparent 1px)",
-            backgroundSize: "22px 22px",
-          }}
-        />
-
+      <aside className="hidden lg:flex w-[44%] max-w-[640px] shrink-0 relative overflow-hidden flex-col justify-between border-r border-[var(--border)] bg-surface">
         <div className="relative p-10">
           <BrandLogo />
         </div>
@@ -80,11 +62,11 @@ export default function AuthShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Form column */}
-      <main className="flex-1 flex flex-col items-center justify-center px-4 py-10 pb-safe page-fade">
-        <div className="lg:hidden mb-6">
+      <main className="min-w-0 flex-1 flex flex-col items-center justify-center px-4 py-7 sm:px-6 sm:py-10 page-fade">
+        <div className="lg:hidden mb-5">
           <BrandLogo />
         </div>
-        <div className="w-full flex flex-col items-center">{children}</div>
+        <div className="max-w-full w-full flex flex-col items-center">{children}</div>
       </main>
     </div>
   );

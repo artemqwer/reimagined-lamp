@@ -15,7 +15,7 @@ interface TypeMeta {
   icon: React.ReactNode;
 }
 
-// Colours & icons mirror the Figma design (Tailwind v4 -600 stroke / -50 chip bg).
+// Event colors stay legible on tinted chips in either theme.
 export const EVENT_TYPES: Record<EventType, TypeMeta> = {
   holidays: {
     label: "Holidays",
@@ -41,7 +41,7 @@ export const EVENT_TYPES: Record<EventType, TypeMeta> = {
   promotions: {
     label: "Promotions",
     color: "#F54900",
-    bg: "#FFF7ED",
+    bg: "rgba(249,115,22,0.14)",
     auto: false,
     icon: (
       <svg
@@ -869,14 +869,14 @@ export default function Timeline({
                               const meta = markerMeta(m);
                               return (
                                 <span
-                                  className={`relative rounded-full flex items-center justify-center ring-2 ring-white shadow-sm transition-transform group-hover:scale-110 ${compact ? "w-[22px] h-[22px]" : "w-[30px] h-[30px]"}`}
+                                  className={`relative rounded-full flex items-center justify-center ring-2 ring-[var(--surface)] shadow-sm transition-transform group-hover:scale-110 ${compact ? "w-[22px] h-[22px]" : "w-[30px] h-[30px]"}`}
                                   style={{ background: meta.bg, color: meta.color }}
                                 >
                                   <span className={compact ? "scale-125" : "scale-[1.6]"}>
                                     {meta.icon}
                                   </span>
                                   {m.ongoing && (
-                                    <span className="absolute -right-0.5 -bottom-0.5 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-white" />
+                                    <span className="absolute -right-0.5 -bottom-0.5 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[var(--surface)]" />
                                   )}
                                 </span>
                               );
@@ -888,7 +888,7 @@ export default function Timeline({
                                 return (
                                   <span
                                     key={m.id}
-                                    className={`rounded-full flex items-center justify-center ring-2 ring-white shadow-sm transition-transform group-hover:scale-110 ${compact ? "w-[22px] h-[22px]" : "w-[28px] h-[28px]"}`}
+                                    className={`rounded-full flex items-center justify-center ring-2 ring-[var(--surface)] shadow-sm transition-transform group-hover:scale-110 ${compact ? "w-[22px] h-[22px]" : "w-[28px] h-[28px]"}`}
                                     style={{ background: meta.bg, color: meta.color }}
                                   >
                                     <span className={compact ? "scale-100" : "scale-[1.3]"}>
@@ -899,7 +899,7 @@ export default function Timeline({
                               })}
                               {n > (compact ? 2 : 3) && (
                                 <span
-                                  className={`rounded-full flex items-center justify-center font-bold text-white ring-2 ring-white shadow-sm bg-zinc-600 ${compact ? "w-[22px] h-[22px] text-[10px]" : "w-[28px] h-[28px] text-[11px]"}`}
+                                  className={`rounded-full flex items-center justify-center font-bold text-white ring-2 ring-[var(--surface)] shadow-sm bg-zinc-600 ${compact ? "w-[22px] h-[22px] text-[10px]" : "w-[28px] h-[28px] text-[11px]"}`}
                                 >
                                   +{n - (compact ? 2 : 3)}
                                 </span>
@@ -912,7 +912,7 @@ export default function Timeline({
                                 types.size === 1 ? markerMeta(col.markers[0]).color : "#4B5563";
                               return (
                                 <span
-                                  className={`rounded-full flex items-center justify-center font-bold text-white ring-2 ring-white shadow-sm transition-transform group-hover:scale-110 ${compact ? "w-[22px] h-[22px] text-[11px]" : "w-[30px] h-[30px] text-[12px]"}`}
+                                  className={`rounded-full flex items-center justify-center font-bold text-white ring-2 ring-[var(--surface)] shadow-sm transition-transform group-hover:scale-110 ${compact ? "w-[22px] h-[22px] text-[11px]" : "w-[30px] h-[30px] text-[12px]"}`}
                                   style={{ background: bg }}
                                 >
                                   {n}

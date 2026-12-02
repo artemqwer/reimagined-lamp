@@ -111,7 +111,7 @@ function EvidenceTable({ evidence }: { evidence: Evidence }) {
           open the dashboard for the full set.
         </p>
       )}
-      <p className="px-3 py-2 text-[11px] text-violet-900/70 border-t border-[var(--brand)]/20">
+      <p className="px-3 py-2 text-[11px] text-zinc-300 border-t border-[var(--brand)]/20">
         <span className="font-semibold">AI insight:</span> {evidence.insight}
       </p>
     </div>
@@ -146,6 +146,29 @@ function ExploreButton({ onClick }: { onClick: () => void }) {
   );
 }
 
+function DiscussButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="mt-2.5 ml-2 inline-flex items-center gap-1.5 text-[12px] font-medium text-violet-300 bg-violet-500/10 border border-violet-500/25 hover:bg-violet-500/20 rounded-xl px-3 py-1.5 transition"
+    >
+      <svg
+        width="14"
+        height="14"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        aria-hidden="true"
+      >
+        <path d="M12 2l2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5L12 2Z" />
+      </svg>
+      Discuss with AI
+    </button>
+  );
+}
+
 /** "May 21, 2026" from a YYYY-MM-DD string. */
 function fmtDay(d: string): string {
   const dt = new Date(`${d}T00:00:00`);
@@ -158,30 +181,28 @@ function fmtDay(d: string): string {
  *  data says now, what it could be, the action, and the evidence behind it. */
 function AnalysisBlocks({ rec }: { rec: Recommendation }) {
   return (
-    <>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
-        <div className="rounded-xl bg-zinc-800/50 border border-zinc-700/60 px-3 py-2">
-          <p className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider mb-0.5">
-            Current state
-          </p>
-          <p className="text-[12px] text-zinc-100 font-medium">{rec.currentState}</p>
-        </div>
-        <div className="rounded-xl bg-zinc-800/50 border border-zinc-700/60 px-3 py-2">
-          <p className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider mb-0.5">
-            Expected result
-          </p>
-          <p className="text-[12px] text-zinc-100 font-medium">{rec.expectedResult}</p>
-        </div>
+    <div className="recommendation-details">
+      <div className="recommendation-action">
+        <p className="workspace-overline">Suggested action</p>
+        <p>{rec.action}</p>
       </div>
-
-      <div className="mt-2.5 rounded-xl border border-zinc-700/50 bg-zinc-900/60 px-3 py-2.5">
-        <p className="text-[12px] text-zinc-400">
-          <span className="font-semibold text-zinc-100">⚡ Action:</span> {rec.action}
-        </p>
-      </div>
-
-      {rec.evidence && <EvidenceTable evidence={rec.evidence} />}
-    </>
+      <dl>
+        <div>
+          <dt>Current state</dt>
+          <dd>{rec.currentState}</dd>
+        </div>
+        <div>
+          <dt>Expected outcome</dt>
+          <dd>{rec.expectedResult}</dd>
+        </div>
+      </dl>
+      {rec.evidence && (
+        <details>
+          <summary>See evidence</summary>
+          <EvidenceTable evidence={rec.evidence} />
+        </details>
+      )}
+    </div>
   );
 }
 
@@ -198,6 +219,7 @@ export default function RecommendationCard({
   onRestore,
   onOpenAnalytics,
   onExplore,
+  onDiscuss,
 }: {
   rec: Recommendation;
   impactLabel: string;
@@ -222,6 +244,8 @@ export default function RecommendationCard({
   /** Reopen the dashboard on this snapshot's stored period + filters (history
    *  tabs). Absent = the button isn't shown. */
   onExplore?: () => void;
+  /** Continue this exact finding in the AI chat, with its period and evidence. */
+  onDiscuss?: () => void;
 }) {
   const p = PRIORITY[rec.priority];
   // Normalise the potential to a month so the card reads the SAME basis as the
@@ -238,11 +262,11 @@ export default function RecommendationCard({
     const isComp = state === "completed";
     return (
       <div
-        className={`p-4 border rounded-xl my-3 mx-4 sm:mx-5 transition ${
-          isComp ? "bg-[rgba(240,253,244,0.3)] border-[#7BF1A8]" : "bg-zinc-900/70 border-zinc-800"
+        className={`p-3 sm:p-4 border rounded-md my-3 mx-3 sm:mx-4 transition ${
+          isComp ? "bg-emerald-500/5 border-emerald-500/25" : "bg-zinc-900/70 border-zinc-800"
         }`}
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0 flex-1">
             <div
               className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 mt-0.5 border ${
@@ -330,6 +354,7 @@ export default function RecommendationCard({
               <AnalysisBlocks rec={rec} />
 
               {onExplore && <ExploreButton onClick={onExplore} />}
+              {onDiscuss && <DiscussButton onClick={onDiscuss} />}
             </div>
           )}
         </div>
@@ -338,7 +363,7 @@ export default function RecommendationCard({
   }
 
   return (
-    <div className="border-t border-zinc-800 px-4 sm:px-5 py-4">
+    <div className="recommendation-entry">
       <div className="flex flex-wrap items-start justify-between gap-2 mb-2">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 mb-1">
@@ -354,7 +379,7 @@ export default function RecommendationCard({
           </p>
           <p className="text-[12px] text-zinc-400 mt-0.5">{rec.detail}</p>
         </div>
-        <div className="text-right shrink-0 bg-emerald-500/10 border border-emerald-500/25 rounded-xl px-2.5 py-1">
+        <div className="recommendation-impact">
           <p className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Impact</p>
           <p className="text-[13px] font-bold text-[var(--brand)]">
             +{impact}
@@ -366,8 +391,9 @@ export default function RecommendationCard({
       <AnalysisBlocks rec={rec} />
 
       {onOpenAnalytics && <ExploreButton onClick={onOpenAnalytics} />}
+      {onDiscuss && <DiscussButton onClick={onDiscuss} />}
 
-      <div className="flex justify-end gap-2 mt-3">
+      <div className="flex flex-wrap justify-end gap-2 mt-3">
         <button
           onClick={onDismiss}
           className="px-3 py-1.5 rounded-xl border border-zinc-800 text-[12px] font-medium text-zinc-500 hover:bg-zinc-800/60 transition"
@@ -378,7 +404,7 @@ export default function RecommendationCard({
           onClick={onComplete}
           className="px-3.5 py-1.5 rounded-xl bg-violet-500/14 text-[12px] font-medium text-violet-400 hover:bg-violet-500/20 transition"
         >
-          Completed
+          Mark done
         </button>
       </div>
     </div>

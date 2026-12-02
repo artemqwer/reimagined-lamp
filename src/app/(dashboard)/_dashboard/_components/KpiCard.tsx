@@ -7,7 +7,6 @@ interface KpiCardProps {
   label: string;
   shortLabel?: string;
   icon: React.ReactNode;
-  iconColor?: string;
   value: string;
   delta: string;
   up: boolean;
@@ -20,7 +19,6 @@ export default function KpiCard({
   label,
   shortLabel,
   icon,
-  iconColor,
   value,
   delta,
   up,
@@ -29,22 +27,27 @@ export default function KpiCard({
   hoverFmt,
 }: KpiCardProps) {
   const color = up ? "#22C55E" : "#EF4444";
-  const gradId = `kg-${label.replace(/[^a-zA-Z0-9]/g, "")}`;
 
   return (
-    <div className="kpi-tile relative rounded-xl border border-zinc-800/60 bg-gradient-to-br from-white/[0.03] to-transparent px-4 pt-4 pb-3 min-w-0 transition-colors duration-200">
+    <article title={desc} className="kpi-tile relative px-[15px] pt-4 pb-[13px] min-w-0">
       <div className="flex items-center justify-between text-zinc-400 text-[11px]">
-        <span className="truncate pr-2">{label}</span>
-        <span
-          className="shrink-0 w-[27px] h-[27px] rounded-lg grid place-items-center bg-[var(--brand)]/10 text-[var(--brand-fg)] [&>svg]:w-[14px] [&>svg]:h-[14px]"
-          style={{ color: iconColor ?? undefined }}
-        >
+        <span className="truncate pr-2">
+          {shortLabel ? (
+            <>
+              <span className="sm:hidden">{shortLabel}</span>
+              <span className="hidden sm:inline">{label}</span>
+            </>
+          ) : (
+            label
+          )}
+        </span>
+        <span className="shrink-0 size-[23px] min-[601px]:size-[27px] rounded-lg grid place-items-center bg-surface-2 text-zinc-400 [&>svg]:w-[14px] [&>svg]:h-[14px]">
           {icon}
         </span>
       </div>
       <div
         key={`v-${value}`}
-        className="text-[23px] font-bold text-zinc-100 tracking-[-0.75px] leading-none my-3 tabular-nums animate-in fade-in slide-in-from-bottom-1 duration-300"
+        className="text-[20px] min-[601px]:text-[23px] font-bold text-zinc-100 tracking-[-0.75px] leading-none my-3 tabular-nums animate-in fade-in slide-in-from-bottom-1 duration-300"
       >
         {value}
       </div>
@@ -57,8 +60,8 @@ export default function KpiCard({
         >
           {delta}
         </span>
-        <span>vs. previous period</span>
-        <div className="w-[51px] h-[24px] ml-auto opacity-85 pointer-events-none">
+        <span className="min-w-0 truncate">vs. previous period</span>
+        <div className="w-[34px] sm:w-[51px] h-[24px] ml-auto shrink-0 opacity-85 pointer-events-none">
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={spark} margin={{ top: 2, right: 0, left: 0, bottom: 0 }}>
               <XAxis dataKey="date" hide />
@@ -112,6 +115,6 @@ export default function KpiCard({
           </ResponsiveContainer>
         </div>
       </div>
-    </div>
+    </article>
   );
 }

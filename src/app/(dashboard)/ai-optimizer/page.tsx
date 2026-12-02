@@ -38,9 +38,8 @@ import { normalizeChannelType } from "@/app/(dashboard)/_dashboard/_data/constan
 import type { EntityRow } from "@/lib/aiOptimizer";
 import PageSourceTabs from "@/components/PageSourceTabs";
 import { StatusIndicator } from "@/app/(dashboard)/_dashboard/_components/StatusIndicator";
-import HealthRadar, { bandFor } from "./_components/HealthRadar";
+import HealthBreakdown, { bandFor } from "./_components/HealthBreakdown";
 import RecommendationCard from "./_components/RecommendationCard";
-import HelpTip from "@/app/(dashboard)/smart-goals/_components/HelpTip";
 
 // Forge AI — the whole account, one breakdown at a time.
 //
@@ -51,6 +50,31 @@ import HelpTip from "@/app/(dashboard)/smart-goals/_components/HelpTip";
 // set rather than a generic idea of good.
 
 type Tab = "open" | "completed" | "dismissed";
+
+const AI_PENDING_PROMPT_KEY = "mf_ai_pending_prompt";
+
+function recommendationQuestion(rec: Recommendation): string {
+  const evidence = rec.evidence
+    ? {
+        columns: rec.evidence.columns.map((column) => column.label),
+        rows: rec.evidence.rows.slice(0, 8).map((row) => ({ name: row.label, ...row.values })),
+      }
+    : null;
+  return [
+    "I want to investigate this finding from AI Decision Center.",
+    `Finding: ${rec.title}`,
+    `Category: ${rec.categoryLabel ?? rec.category}`,
+    `Priority: ${rec.priority}`,
+    `Analysis: ${rec.detail}`,
+    `Suggested action: ${rec.action}`,
+    `Current state: ${rec.currentState}`,
+    `Expected outcome: ${rec.expectedResult}`,
+    evidence ? `Evidence: ${JSON.stringify(evidence)}` : "",
+    "Explain the evidence, challenge the reasoning if the data does not support it, and recommend the safest concrete next step. Do not invent numbers or assume causation.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
 
 // Everything needed to reopen the dashboard on a recommendation's own data.
 type ExploreCtx = {
@@ -357,6 +381,18 @@ export default function AiOptimizerPage() {
     [range, clearAll, openEntity, setFilter, primaryDim, router, activeConnector],
   );
 
+  const discussRecommendation = useCallback(
+    (rec: Recommendation) => {
+      try {
+        sessionStorage.setItem(AI_PENDING_PROMPT_KEY, recommendationQuestion(rec));
+      } catch {
+        // Without storage the dashboard still opens; the question cannot be handed off.
+      }
+      openAnalytics(rec);
+    },
+    [openAnalytics],
+  );
+
   const [settings, setSettings] = useState<SmartGoalsSettings | null>(null);
   const [categories, setCategories] = useState<CategoryInput[] | null>(null);
   const [loading, setLoading] = useState(true);
@@ -568,6 +604,7 @@ export default function AiOptimizerPage() {
     });
   }, [openEntity, categories, focus, settings, hasCost, thresholds]);
   const [search, setSearch] = useState("");
+  const [queue, setQueue] = useState<"all" | "actionable" | "insufficient">("all");
 
   const analysis = useMemo(() => {
     if (!categories || !focus) return null;
@@ -922,6 +959,18 @@ export default function AiOptimizerPage() {
     [clearAll, setFilter, router],
   );
 
+  const discussSnapshot = useCallback(
+    (rec: Recommendation, explore: ExploreCtx) => {
+      try {
+        sessionStorage.setItem(AI_PENDING_PROMPT_KEY, recommendationQuestion(rec));
+      } catch {
+        // Without storage the dashboard still opens; the question cannot be handed off.
+      }
+      exploreSnapshot(explore);
+    },
+    [exploreSnapshot],
+  );
+
   // The Completed / Dismissed tabs are HISTORY: they render the frozen snapshot
   // stored with each mark, never a rebuild from current data. An older mark with
   // no snapshot falls back to the live recommendation if it still exists.
@@ -970,37 +1019,37 @@ export default function AiOptimizerPage() {
       listImpactIsCumulative ? " / mo." : ""
     }`;
   };
-  // Two shapes, side by side, because they answer two different questions and
-  // one was overwriting the other: the left one is how the account is SET UP
-  // (budgets, bidding, ad strength, assets), the right one is how its tables
-  // PERFORMED. Whichever page this appears on, both are scoped the same way —
-  // the whole account on the list, one entity once one is open.
-  // One radar, on the tables.
-  //
-  // There were two: how the account is SET UP beside how its tables PERFORMED.
-  // The setup half is gone at the client's call — those fields differ per
-  // platform, none of them appear in the approved tables, and a score nobody
-  // can check against something on screen is a score nobody should trust. The
-  // tables are agreed when a source is set up, so this one stands on them.
-  const radarPair = (
-    <div>
-      <p className="text-[14px] font-semibold text-zinc-100 mb-3">
-        {openEntity ? "Campaign health by area" : "Account health by area"}
-      </p>
-      {analysis ? (
-        <HealthRadar categories={analysis.categories} />
-      ) : (
-        <div className="h-[300px] bg-zinc-900 rounded-xl animate-pulse" />
-      )}
-    </div>
+  const pending = (analysis?.recommendations ?? []).filter(
+    (recommendation) => !marks[recommendation.id],
   );
+  const highPriorityCount = pending.filter(
+    (recommendation) => recommendation.priority === "high",
+  ).length;
+  const priorityRank = { high: 0, medium: 1, low: 2 };
+  const firstFindings = pending
+    .sort((a, b) => priorityRank[a.priority] - priorityRank[b.priority] || b.impact - a.impact)
+    .slice(0, 3);
+  const entityBadge = openEntity ? statusBadgeFor(statusColors[openEntity] ?? "gray") : null;
 
   const sourceLabel = CONNECTORS[activeConnector]?.label ?? activeConnector;
   const primaryLabel = breakdowns[0]?.label ?? "Entities";
   const primaryNoun = primaryLabel.toLowerCase();
 
+  const entities = entityList?.entities ?? [];
+  const actionableCount = entities.filter(
+    (entity) => entity.qualified && (deepEntities[entity.name]?.count ?? entity.count) > 0,
+  ).length;
+  const insufficientCount = entities.filter((entity) => !entity.qualified).length;
+  const searchTerm = search.trim().toLowerCase();
+  const reviewEntities = entities.filter((entity) => {
+    if (!entity.name.toLowerCase().includes(searchTerm)) return false;
+    if (queue === "actionable")
+      return entity.qualified && (deepEntities[entity.name]?.count ?? entity.count) > 0;
+    if (queue === "insufficient") return !entity.qualified;
+    return true;
+  });
   return (
-    <div className="p-4 sm:p-6 max-w-[1600px]">
+    <div className="workspace-page redesign-ai">
       {/* Top progress bar, the same one the dashboard uses — while the tables
           are loading or the deep per-campaign pass is still refining the
           numbers, so it's clear the analysis is still running. */}
@@ -1012,421 +1061,421 @@ export default function AiOptimizerPage() {
           />
         </div>
       )}
-      {/* One section: the platform tabs, what is being analysed, and the shape
-          of it. They answer one question between them, so they share a card
-          rather than stacking as three. */}
-      <PageSourceTabs title="Forge AI" feature="optimizer">
-        {openEntity && (
-          // A plain anchor, not next/link: this must return to the list whether
-          // the entity page was reached by clicking through or by a browser
-          // refresh / direct URL. A hard navigation to /ai-optimizer clears the
-          // ?entity param and cannot depend on any client router state that a
-          // refresh throws away.
-          <a
-            href={`/ai-optimizer${periodQS}`}
-            className="inline-flex items-center gap-1.5 text-[13px] text-zinc-400 hover:text-zinc-300 transition mb-3"
-          >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.5"
+      <PageSourceTabs
+        title="AI Decision Center"
+        description={
+          openEntity
+            ? "Review the evidence for this item and track your decisions."
+            : "Your evidence-backed action queue: what changed, why it matters, and where to act first."
+        }
+        feature="optimizer"
+        actions={
+          openEntity && (
+            <a className="workspace-control" href={`/ai-optimizer${periodQS}`}>
+              ← All {primaryNoun}
+            </a>
+          )
+        }
+      />
+
+      <nav className="ledger-navigation" aria-label="AI analysis sections">
+        <a href="#ai-insights">Priority findings</a>
+        <a href="#ai-health">Area scores</a>
+        <a href="#ai-actions">{openEntity ? "Recommendations" : `Review ${primaryNoun}`}</a>
+      </nav>
+
+      <section className="card-elevate ai-brief">
+        <div>
+          <p className="workspace-overline">Analysis scope</p>
+          <h2>{openEntity ?? sourceLabel}</h2>
+          <p>
+            {dateFrom} to {dateTo}
+            {analyzedAt && ` · Updated ${whenLabel(analyzedAt)}`}
+          </p>
+          {entityBadge && (
+            <span
+              className="ai-brief-status"
+              style={{ color: entityBadge.fg, background: entityBadge.bg }}
             >
-              <polyline points="15 18 9 12 15 6" />
-            </svg>
-            {`Back to all ${primaryNoun}`}
-          </a>
-        )}
-        {/* What is being analysed, and how healthy it looks overall. No card of
-            its own — it is a row of the section, divided from the radar under
-            it rather than floating beside it. */}
-        <div className="py-1 pb-4 mb-4 border-b border-zinc-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-[22px] sm:text-[24px] font-bold text-zinc-100 truncate">
-                {openEntity ?? sourceLabel}
-              </h1>
-              {(() => {
-                // The account header has no status of its own; only an open
-                // entity does. Resolved from statusColors (campaign_status +
-                // spend) so the header matches the entity's row in the list —
-                // a campaign active there can't read "Paused" here. Grey =
-                // unknown → no badge, which is better than a guess.
-                const st = openEntity ? statusBadgeFor(statusColors[openEntity] ?? "gray") : null;
-                if (!st) return null;
-                return (
-                  <span
-                    className="text-[12px] font-semibold rounded-xl px-2.5 py-0.5"
-                    style={{ color: st.fg, background: st.bg }}
-                  >
-                    {st.label}
-                  </span>
-                );
-              })()}
-              {/* The open entity's own type when the source reports one
-                  ("Demand Gen"). On the account overview there is no entity, and
-                  the old "Campaign" badge there is replaced by Potential Impact
-                  below — so the type badge only shows for an open entity. */}
-              {openEntity && entityTypes[openEntity] && (
-                <span className="text-[12px] font-semibold text-[var(--brand-fg)] bg-[rgba(59,130,246,0.14)] rounded-xl px-2.5 py-0.5">
-                  {entityTypes[openEntity]}
-                </span>
-              )}
-              {/* Potential Impact in the AI-Focus metric, averaged to a month —
-                  the total for everything the optimizer found (the account on the
-                  overview, one entity when opened), so the headline potential is
-                  visible at a glance. */}
-              {analysis && monthlyImpact > 0 && (
-                <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-[var(--brand)] bg-emerald-500/10 border border-emerald-500/25 rounded-xl px-2.5 py-0.5">
-                  +{formatImpact(monthlyImpact, analysis.impactMetric)}{" "}
-                  {analysis.impactMetricLabel.toLowerCase()}
-                  {impactIsCumulative ? " / month" : ""}
-                  <HelpTip title="Potential Impact">
-                    Estimated monthly impact based on the AI Focus metric set in Watchtower.
-                    Calculated using the last 90 days of available platform data. Estimate only —
-                    review recommendations before applying.
-                  </HelpTip>
-                </span>
-              )}
-            </div>
-            <p className="text-[13px] text-[var(--brand-fg)] font-semibold mt-2">
-              {openCount} optimizations available —{" "}
-              <span className="text-[#C10007]">{analysis?.counts.high ?? 0} High</span>,{" "}
-              <span className="text-[var(--brand)]">{analysis?.counts.medium ?? 0} Medium</span>,{" "}
-              <span className="text-zinc-400">{analysis?.counts.low ?? 0} Low</span> priority.{" "}
-              <span className="text-zinc-500 font-normal">
-                Analysis period: {dateFrom} to {dateTo}
-              </span>
-            </p>
-            {/* When the AI wording last ran, and how often it refreshes. The
-                findings themselves are always current; only their AI phrasing is
-                produced once a day by the refresh job, so opening the page never
-                triggers a new AI run. */}
-            <p className="text-[12px] text-zinc-500 mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span>
-                {analyzedAt ? (
-                  <>
-                    Last analyzed:{" "}
-                    <span className="font-semibold text-zinc-400">{whenLabel(analyzedAt)}</span>
-                  </>
-                ) : analysisPending ? (
-                  "AI recommendations refresh overnight — showing the latest computed results."
-                ) : (
-                  "Showing the latest computed results."
-                )}
-              </span>
-              <span className="text-zinc-500">
-                AI recommendations are automatically updated once per day.
-              </span>
-            </p>
-          </div>
-
-          <div className="shrink-0 card-elevate rounded-2xl p-4 flex items-center gap-4 min-w-[240px]">
-            {/* Score dial — circular gauge instead of the old linear bar box */}
-            <div className="relative w-[74px] h-[74px] shrink-0">
-              <svg viewBox="0 0 48 48" className="w-full h-full -rotate-90">
-                <circle
-                  cx="24"
-                  cy="24"
-                  r="20"
-                  fill="none"
-                  stroke="var(--surface-2)"
-                  strokeWidth="4.5"
-                />
-                <circle
-                  cx="24"
-                  cy="24"
-                  r="20"
-                  fill="none"
-                  stroke={band.color}
-                  strokeWidth="4.5"
-                  strokeLinecap="round"
-                  strokeDasharray={`${(Math.min(100, Math.max(0, score)) / 100) * 125.66} 125.66`}
-                  style={{ transition: "stroke-dasharray .5s ease" }}
-                />
-              </svg>
-              <span
-                className="absolute inset-0 flex items-center justify-center text-[14px] font-bold tabular-nums"
-                style={{ color: band.color }}
-              >
-                {score}%
-              </span>
-            </div>
-            <div className="min-w-0">
-              <p className="text-[12px] font-semibold text-zinc-400">Optimization Score</p>
-              <p className="text-[12px] text-zinc-500">Campaign health status</p>
-              <span
-                className="inline-block text-[11px] font-bold uppercase mt-1 px-1.5 py-0.5 rounded-md"
-                style={{
-                  color: band.color,
-                  background: `color-mix(in srgb, ${band.color} 12%, transparent)`,
-                }}
-              >
-                {band.label.split(":")[1]?.trim()}
-              </span>
-            </div>
-          </div>
+              {entityBadge.label}
+            </span>
+          )}
         </div>
+        <dl>
+          <div>
+            <dt>Health score</dt>
+            <dd style={{ color: analysis ? band.color : undefined }}>
+              {analysis ? `${score}/100` : "—"}
+            </dd>
+          </div>
+          <div>
+            <dt>Open findings</dt>
+            <dd>{analysis ? openCount : "—"}</dd>
+          </div>
+          <div>
+            <dt>High priority</dt>
+            <dd>{analysis ? highPriorityCount : "—"}</dd>
+          </div>
+          <div>
+            <dt>Estimated impact</dt>
+            <dd>
+              {analysis && monthlyImpact > 0
+                ? `+${formatImpact(monthlyImpact, analysis.impactMetric)}`
+                : "—"}
+            </dd>
+            {analysis && monthlyImpact > 0 && (
+              <small>
+                {analysis.impactMetricLabel}
+                {impactIsCumulative ? " / month" : ""}
+              </small>
+            )}
+          </div>
+        </dl>
+      </section>
 
-        {radarPair}
-      </PageSourceTabs>
+      {loadError && (
+        <p className="workspace-data-error" role="status">
+          {loadError}
+        </p>
+      )}
+      <div className="ai-review-layout">
+        <section id="ai-insights" className="card-elevate ai-priority-ledger">
+          <header className="report-section-heading">
+            <div>
+              <h2>Priority findings</h2>
+              <p>Ordered by urgency and estimated impact.</p>
+            </div>
+            <a href="#ai-actions" className="workspace-control">
+              {openEntity ? "Open recommendations" : `Browse ${primaryNoun}`}
+            </a>
+          </header>
+          {firstFindings.length ? (
+            <ol>
+              {firstFindings.map((finding) => (
+                <li key={finding.id}>
+                  <div className="ai-finding-meta">
+                    <span data-priority={finding.priority}>{finding.priority}</span>
+                    <span>{finding.categoryLabel}</span>
+                  </div>
+                  <h3>{worded[finding.id]?.title ?? finding.title}</h3>
+                  <p>{worded[finding.id]?.detail ?? finding.detail}</p>
+                  <button
+                    type="button"
+                    className="workspace-control"
+                    onClick={() => openAnalytics(finding)}
+                  >
+                    Inspect data →
+                  </button>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="goal-ledger-empty">
+              {loading
+                ? "Finding opportunities…"
+                : analysis
+                  ? "No open findings in this period."
+                  : "There is not enough data for recommendations."}
+            </p>
+          )}
+          {analysisPending && (
+            <p className="goal-ledger-empty">
+              Showing computed findings while AI wording refreshes.
+            </p>
+          )}
+        </section>
+        <div id="ai-health">
+          {analysis ? (
+            <HealthBreakdown categories={analysis.categories} />
+          ) : (
+            <section className="card-elevate p-4">
+              <h2 className="workspace-section-title">Area scores</h2>
+              <p className="text-[12px] text-zinc-400">
+                {loading ? "Loading area scores…" : "No area scores for this period."}
+              </p>
+            </section>
+          )}
+        </div>
+      </div>
 
-      {/* The account first, one line per entity — a campaign at 20% with six
+      <div id="ai-actions" className="scroll-mt-20">
+        {/* The account first, one line per entity — a campaign at 20% with six
           figures behind it is the one to open, and no single account-wide
           number can say which that is. */}
-      {!openEntity && (
-        <div className="space-y-4">
-          <div className="card-elevate rounded-2xl overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-zinc-800">
-              <p className="text-[16px] font-semibold text-zinc-100">
-                {primaryLabel} ({entityList?.entities.length ?? 0})
-              </p>
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={`Search ${primaryNoun}…`}
-                className="w-full sm:w-64 border border-zinc-800 rounded-xl px-3 py-1.5 text-[13px] outline-none focus:border-emerald-400"
-              />
-            </div>
-
-            {/* Table Header */}
-            <div className="hidden sm:grid grid-cols-[1fr_130px_120px_160px_24px] gap-4 px-5 py-2.5 bg-zinc-900 border-b border-zinc-800 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-              <div>{primaryNoun.toUpperCase()}</div>
-              <div className="text-center">SCORE</div>
-              <div className="text-center">OPTIMIZATIONS</div>
-              <div className="text-right">POTENTIAL IMPACT</div>
-              <div />
-            </div>
-
-            {loading && (
-              <div className="p-10 flex items-center justify-center">
-                <div className="w-6 h-6 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin" />
+        {!openEntity && (
+          <div className="space-y-4">
+            <div className="card-elevate rounded-2xl overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-zinc-800">
+                <p className="text-[16px] font-semibold text-zinc-100">
+                  {primaryLabel} ({entityList?.entities.length ?? 0})
+                </p>
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  aria-label={`Search ${primaryNoun}`}
+                  placeholder={`Search ${primaryNoun}…`}
+                  className="workspace-input w-full sm:w-64 px-3 py-2 text-[12px]"
+                />
               </div>
-            )}
-            {!loading && loadError && (
-              <p className="px-5 py-8 text-[13px] text-zinc-400 text-center">{loadError}</p>
-            )}
 
-            {!loading &&
-              (entityList?.entities ?? [])
-                .filter((e) => e.name.toLowerCase().includes(search.trim().toLowerCase()))
-                // Biggest potential impact first, whichever campaign it is —
-                // the deep figure once it's landed, the shallow one until then.
-                .slice()
-                // Order: analysed campaigns first, "not enough data" last; within
-                // the analysed group ACTIVE campaigns on top, then paused/other —
-                // each ranked by potential impact (deep figure once it's landed,
-                // shallow until then). Status comes from statusColors, so a
-                // campaign reads the same here as its dot.
-                .sort((a, bb) => {
-                  if (a.qualified !== bb.qualified) return a.qualified ? -1 : 1;
-                  const rank = (n: string) => (statusColors[n] === "green" ? 0 : 1);
-                  const rd = rank(a.name) - rank(bb.name);
-                  if (rd !== 0) return rd;
-                  return (
-                    (deepEntities[bb.name]?.impact ?? bb.impact) -
-                    (deepEntities[a.name]?.impact ?? a.impact)
-                  );
-                })
-                .map((e) => {
-                  // The deep per-campaign figures once they've landed; the
-                  // shallow campaign-level ones until then.
-                  const eff = deepEntities[e.name] ?? e;
-                  // Below the source's AI Optimization Threshold: shown, but not
-                  // yet analysed — "Not enough data" / 0 / Pending.
-                  const notEnough = !e.qualified;
-                  const statusColor = statusColors[e.name] ?? "gray";
-                  const statusLabel =
-                    statusOf(statuses[e.name])?.label ??
-                    (statusColor === "green" ? "Active" : "Status not reported");
-                  const notEnoughBadge = (
-                    <span className="inline-block text-[11px] font-semibold text-amber-400 bg-amber-500/12 border border-amber-500/30 rounded-md px-2 py-0.5">
-                      Not enough data
-                    </span>
-                  );
-                  const optBadge = notEnough ? (
-                    <span className="text-[12px] text-zinc-500">0</span>
-                  ) : eff.count > 0 ? (
-                    <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-violet-400 bg-violet-500/10 border border-violet-500/25 rounded-xl px-2 py-0.5">
-                      ✨ {eff.count}
-                    </span>
-                  ) : (
-                    <span className="text-[12px] text-zinc-500">—</span>
-                  );
-                  const pending = <span className="text-[12px] text-zinc-500 italic">Pending</span>;
-                  return (
-                    <Link
-                      key={e.name}
-                      href={`/ai-optimizer?${periodQS ? `period=${encodeURIComponent(periodParam!)}&` : ""}entity=${encodeURIComponent(e.name)}`}
-                      className="block px-4 sm:px-5 py-2.5 sm:py-3.5 border-t border-zinc-800 hover:bg-zinc-800/60/80 transition"
-                    >
-                      {/* Mobile: one compact card — name + arrow, then a single
+              <div
+                className="workspace-filter-row px-4 sm:px-5 py-3 m-0"
+                role="group"
+                aria-label="Filter optimizer review queue"
+              >
+                {(
+                  [
+                    ["all", "All", entities.length],
+                    ["actionable", "With findings", actionableCount],
+                    ["insufficient", "Not enough data", insufficientCount],
+                  ] as const
+                ).map(([id, label, count]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className="workspace-control"
+                    aria-pressed={queue === id}
+                    onClick={() => setQueue(id)}
+                  >
+                    {label} · {count}
+                  </button>
+                ))}
+              </div>
+              {!loading && !loadError && reviewEntities.length === 0 && (
+                <p className="px-4 py-6 text-[12px] text-zinc-400">
+                  No {primaryNoun} match this view.
+                </p>
+              )}
+              {/* Table Header */}
+              <div className="hidden min-[901px]:grid grid-cols-[minmax(0,1fr)_110px_100px_135px_24px] gap-4 px-5 py-2.5 bg-zinc-900 border-b border-zinc-800 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                <div>{primaryNoun.toUpperCase()}</div>
+                <div className="text-center">SCORE</div>
+                <div className="text-center">OPTIMIZATIONS</div>
+                <div className="text-right">POTENTIAL IMPACT</div>
+                <div />
+              </div>
+
+              {loading && (
+                <div className="p-10 flex items-center justify-center">
+                  <div className="w-6 h-6 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin" />
+                </div>
+              )}
+              {!loading && loadError && (
+                <p className="px-5 py-8 text-[13px] text-zinc-400 text-center">{loadError}</p>
+              )}
+
+              {!loading &&
+                reviewEntities
+                  // Order: analysed campaigns first, "not enough data" last; within
+                  // the analysed group ACTIVE campaigns on top, then paused/other —
+                  // each ranked by potential impact (deep figure once it's landed,
+                  // shallow until then). Status comes from statusColors, so a
+                  // campaign reads the same here as its dot.
+                  .sort((a, bb) => {
+                    if (a.qualified !== bb.qualified) return a.qualified ? -1 : 1;
+                    const rank = (n: string) => (statusColors[n] === "green" ? 0 : 1);
+                    const rd = rank(a.name) - rank(bb.name);
+                    if (rd !== 0) return rd;
+                    return (
+                      (deepEntities[bb.name]?.impact ?? bb.impact) -
+                      (deepEntities[a.name]?.impact ?? a.impact)
+                    );
+                  })
+                  .map((e) => {
+                    // The deep per-campaign figures once they've landed; the
+                    // shallow campaign-level ones until then.
+                    const eff = deepEntities[e.name] ?? e;
+                    // Below the source's AI Optimization Threshold: shown, but not
+                    // yet analysed — "Not enough data" / 0 / Pending.
+                    const notEnough = !e.qualified;
+                    const statusColor = statusColors[e.name] ?? "gray";
+                    const statusLabel =
+                      statusOf(statuses[e.name])?.label ??
+                      (statusColor === "green" ? "Active" : "Status not reported");
+                    const notEnoughBadge = (
+                      <span className="inline-block text-[11px] font-semibold text-amber-400 bg-amber-500/12 border border-amber-500/30 rounded-md px-2 py-0.5">
+                        Not enough data
+                      </span>
+                    );
+                    const optBadge = notEnough ? (
+                      <span className="text-[12px] text-zinc-500">0</span>
+                    ) : eff.count > 0 ? (
+                      <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-violet-400 bg-violet-500/10 border border-violet-500/25 rounded-xl px-2 py-0.5">
+                        ✨ {eff.count}
+                      </span>
+                    ) : (
+                      <span className="text-[12px] text-zinc-500">—</span>
+                    );
+                    const pending = (
+                      <span className="text-[12px] text-zinc-500 italic">Pending</span>
+                    );
+                    return (
+                      <Link
+                        key={e.name}
+                        href={`/ai-optimizer?${periodQS ? `period=${encodeURIComponent(periodParam!)}&` : ""}entity=${encodeURIComponent(e.name)}`}
+                        className="block px-4 sm:px-5 py-2.5 sm:py-3.5 border-t border-zinc-800 hover:bg-zinc-800/60/80 transition"
+                      >
+                        {/* Mobile: one compact card — name + arrow, then a single
                           stats line. No progress bar, no separate Profit block. */}
-                      <div className="sm:hidden">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <StatusIndicator status={statusColor} title={statusLabel} />
-                            <span className="text-[14px] font-semibold text-zinc-100 truncate">
-                              {e.name}
+                        <div className="min-[901px]:hidden">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <StatusIndicator status={statusColor} title={statusLabel} />
+                              <span className="text-[14px] font-semibold text-zinc-100 truncate">
+                                {e.name}
+                              </span>
+                            </div>
+                            <svg
+                              width="14"
+                              height="14"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2.5"
+                              className="text-zinc-600 shrink-0"
+                            >
+                              <polyline points="9 18 15 12 9 6" />
+                            </svg>
+                          </div>
+                          <div className="flex items-center gap-x-4 gap-y-1 flex-wrap mt-1.5 text-[12px] text-zinc-500">
+                            <span className="flex items-center gap-1">
+                              Score:{" "}
+                              {notEnough ? (
+                                notEnoughBadge
+                              ) : (
+                                <b
+                                  className="font-bold"
+                                  style={{ color: bandFor(eff.score).color }}
+                                >
+                                  {eff.score}%
+                                </b>
+                              )}
+                            </span>
+                            <span className="flex items-center gap-1">
+                              Optimizations: {optBadge}
+                            </span>
+                            <span className="flex items-center gap-1">
+                              Potential impact:{" "}
+                              {notEnough ? (
+                                pending
+                              ) : eff.impact > 0 ? (
+                                <b className="font-bold text-[#7008E7]">
+                                  {impactPerMonth(eff.impact)}
+                                </b>
+                              ) : (
+                                <span className="text-zinc-500">—</span>
+                              )}
                             </span>
                           </div>
-                          <svg
-                            width="14"
-                            height="14"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2.5"
-                            className="text-zinc-600 shrink-0"
-                          >
-                            <polyline points="9 18 15 12 9 6" />
-                          </svg>
                         </div>
-                        <div className="flex items-center gap-x-4 gap-y-1 flex-wrap mt-1.5 text-[12px] text-zinc-500">
-                          <span className="flex items-center gap-1">
-                            Score:{" "}
+
+                        {/* Desktop: the table row. */}
+                        <div className="hidden min-[901px]:grid grid-cols-[minmax(0,1fr)_110px_100px_135px_24px] gap-4 items-center">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <StatusIndicator status={statusColor} title={statusLabel} />
+                            <div className="min-w-0 flex-1">
+                              <span className="block text-[14px] font-medium text-zinc-100 truncate">
+                                {e.name}
+                              </span>
+                              <span className="block text-[12px] text-zinc-500">
+                                {entityTypes[e.name] ?? `${Math.round(e.share * 100)}% of account`}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="text-center">
                             {notEnough ? (
                               notEnoughBadge
                             ) : (
-                              <b className="font-bold" style={{ color: bandFor(eff.score).color }}>
-                                {eff.score}%
-                              </b>
+                              <>
+                                <span
+                                  className="text-[16px] font-bold"
+                                  style={{ color: bandFor(eff.score).color }}
+                                >
+                                  {eff.score}%
+                                </span>
+                              </>
                             )}
-                          </span>
-                          <span className="flex items-center gap-1">Optimizations: {optBadge}</span>
-                          <span className="flex items-center gap-1">
-                            Potential impact:{" "}
+                          </div>
+
+                          <div className="text-center">{optBadge}</div>
+
+                          <div className="text-right">
                             {notEnough ? (
                               pending
                             ) : eff.impact > 0 ? (
-                              <b className="font-bold text-[#7008E7]">
+                              <span className="text-[14px] font-bold text-[#7008E7]">
                                 {impactPerMonth(eff.impact)}
-                              </b>
+                              </span>
                             ) : (
-                              <span className="text-zinc-500">—</span>
+                              <span className="text-[12px] text-zinc-500">—</span>
                             )}
-                          </span>
-                        </div>
-                      </div>
+                          </div>
 
-                      {/* Desktop: the table row. */}
-                      <div className="hidden sm:grid grid-cols-[1fr_130px_120px_160px_24px] gap-4 items-center">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <StatusIndicator status={statusColor} title={statusLabel} />
-                          <div className="min-w-0 flex-1">
-                            <span className="block text-[14px] font-medium text-zinc-100 truncate">
-                              {e.name}
-                            </span>
-                            <span className="block text-[12px] text-zinc-500">
-                              {entityTypes[e.name] ?? `${Math.round(e.share * 100)}% of account`}
-                            </span>
+                          <div className="flex justify-end text-zinc-600">
+                            <svg
+                              width="14"
+                              height="14"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2.5"
+                            >
+                              <polyline points="9 18 15 12 9 6" />
+                            </svg>
                           </div>
                         </div>
+                      </Link>
+                    );
+                  })}
 
-                        <div className="text-center">
-                          {notEnough ? (
-                            notEnoughBadge
-                          ) : (
-                            <>
-                              <span
-                                className="text-[16px] font-bold"
-                                style={{ color: bandFor(eff.score).color }}
-                              >
-                                {eff.score}%
-                              </span>
-                              <div className="h-1.5 bg-zinc-800 rounded-full mt-1 overflow-hidden">
-                                <div
-                                  className="h-full rounded-full"
-                                  style={{
-                                    width: `${eff.score}%`,
-                                    background: bandFor(eff.score).color,
-                                  }}
-                                />
-                              </div>
-                            </>
-                          )}
-                        </div>
-
-                        <div className="text-center">{optBadge}</div>
-
-                        <div className="text-right">
-                          {notEnough ? (
-                            pending
-                          ) : eff.impact > 0 ? (
-                            <span className="text-[14px] font-bold text-[#7008E7]">
-                              {impactPerMonth(eff.impact)}
-                            </span>
-                          ) : (
-                            <span className="text-[12px] text-zinc-500">—</span>
-                          )}
-                        </div>
-
-                        <div className="flex justify-end text-zinc-600">
-                          <svg
-                            width="14"
-                            height="14"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2.5"
-                          >
-                            <polyline points="9 18 15 12 9 6" />
-                          </svg>
-                        </div>
-                      </div>
-                    </Link>
-                  );
-                })}
-
-            {/* What the "Not enough data" state means, and the exact threshold in
+              {/* What the "Not enough data" state means, and the exact threshold in
                 force — read from the source's settings, never hardcoded. */}
-            {!loading && (entityList?.entities.length ?? 0) > 0 && (
-              <div className="px-4 sm:px-5 py-3 border-t border-zinc-800 text-[11px] text-zinc-500 leading-relaxed space-y-0.5">
-                <p>
-                  {primaryLabel} marked{" "}
-                  <span className="font-semibold text-amber-400">Not enough data</span>
-                  {" don’t yet meet the current AI Optimization Threshold."}
-                </p>
-                {thresholds.length > 0 && (
+              {!loading && (entityList?.entities.length ?? 0) > 0 && (
+                <div className="px-4 sm:px-5 py-3 border-t border-zinc-800 text-[11px] text-zinc-500 leading-relaxed space-y-0.5">
                   <p>
-                    Current threshold (last 90 days):{" "}
-                    <span className="text-zinc-400">{describeThresholds(thresholds)}</span>.
+                    {primaryLabel} marked{" "}
+                    <span className="font-semibold text-amber-400">Not enough data</span>
+                    {" don’t yet meet the current AI Optimization Threshold."}
                   </p>
-                )}
-                <p>{primaryLabel} with no data during the last 90 days are not displayed.</p>
-                <p>Collect more data to unlock AI analysis and recommendations.</p>
-              </div>
-            )}
+                  {thresholds.length > 0 && (
+                    <p>
+                      Current threshold (last 90 days):{" "}
+                      <span className="text-zinc-400">{describeThresholds(thresholds)}</span>.
+                    </p>
+                  )}
+                  <p>{primaryLabel} with no data during the last 90 days are not displayed.</p>
+                  <p>Collect more data to unlock AI analysis and recommendations.</p>
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {openEntity && (
-        <div className="flex flex-col lg:flex-row gap-4">
-          {/* Categories — the full list matching Figma */}
-          <aside className="lg:w-[270px] shrink-0">
-            <div className="card-elevate rounded-2xl p-3 lg:sticky lg:top-4">
-              <p className="px-2.5 py-1.5 text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">
-                OPTIMIZATION CATEGORIES
-              </p>
-              <button
-                onClick={() => selectCategory(null)}
-                className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-[13px] transition ${
-                  selectedCategory === null
-                    ? "bg-violet-500/10 text-violet-400 font-semibold border border-violet-500/40"
-                    : "text-zinc-100 hover:bg-zinc-800/60 border border-transparent"
-                }`}
-              >
-                <span className="flex items-center gap-2 font-medium">
-                  <span>✨</span> All Recommendations
-                </span>
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-violet-500/14 text-violet-400">
-                  {openCount}
-                </span>
-              </button>
-              {/* The two groups and their headings are Figma's; the categories
+        {openEntity && (
+          <div className="ai-action-grid">
+            {/* Categories — the full list matching Figma */}
+            <aside className="min-w-0">
+              <div className="card-elevate rounded-md p-3 xl:sticky xl:top-20">
+                <p className="px-2.5 py-1.5 text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">
+                  OPTIMIZATION CATEGORIES
+                </p>
+                <button
+                  onClick={() => selectCategory(null)}
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-[13px] transition ${
+                    selectedCategory === null
+                      ? "bg-[var(--workspace-hover)] text-foreground font-semibold border border-[var(--border)]"
+                      : "text-zinc-100 hover:bg-zinc-800/60 border border-transparent"
+                  }`}
+                >
+                  <span className="flex items-center gap-2 font-medium">
+                    <span>✨</span> All Recommendations
+                  </span>
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-violet-500/14 text-violet-400">
+                    {openCount}
+                  </span>
+                </button>
+                {/* The two groups and their headings are Figma's; the categories
                   under them are not — the mockup names Google-Ads-only concepts
                   like Extensions, Bidding, and Landing Pages, none of which any
                   data source here can compute (they live in campaign settings,
@@ -1436,220 +1485,231 @@ export default function AiOptimizerPage() {
                   What's real: every breakdown the SOURCE actually has, sorted
                   by whichever kind of work its own findings are mostly about
                   (see optimizerCategories.ts's categoryGroup). */}
-              <div className="mt-3 space-y-4">
-                {[
-                  {
-                    group: "cost_saving" as const,
-                    heading: "💰 COST SAVING & REMOVAL",
-                    headingColor: "text-[#C10007]",
-                    hint: "Reduce spend on underperforming areas",
-                  },
-                  {
-                    group: "growth" as const,
-                    heading: "⚙️ SETTINGS & IMPROVEMENTS",
-                    headingColor: "text-[var(--brand)]",
-                    hint: "Optimize setup and configuration",
-                  },
-                ].map((sec) => {
-                  const cats = (analysis?.categories ?? []).filter(
-                    (c) => c.group === sec.group && c.quietReason !== "no_rows",
-                  );
-                  if (cats.length === 0) return null;
-                  return (
-                    <div key={sec.group}>
-                      <p
-                        className={`px-2.5 text-[10px] font-bold uppercase tracking-wider ${sec.headingColor}`}
-                      >
-                        {sec.heading}
-                      </p>
-                      <p className="px-2.5 pb-1 text-[10px] text-zinc-500">{sec.hint}</p>
-                      <div className="space-y-0.5">
-                        {cats.map((c) => {
-                          const isSel = selectedCategory === c.key;
-                          return (
-                            <button
-                              key={c.key}
-                              onClick={() => selectCategory(c.key)}
-                              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl border transition ${
-                                isSel
-                                  ? "bg-violet-500/10 border-violet-500/40"
-                                  : "bg-zinc-900/60 border-zinc-700/50 hover:bg-zinc-800/70"
-                              }`}
-                            >
-                              <span aria-hidden className="text-[16px] leading-6 shrink-0">
-                                {categoryIcon(c.key, c.label)}
-                              </span>
-                              <span
-                                className={`flex-1 truncate text-left text-[14px] ${
+                <div className="mt-3 space-y-4">
+                  {[
+                    {
+                      group: "cost_saving" as const,
+                      heading: "💰 COST SAVING & REMOVAL",
+                      headingColor: "text-red-400",
+                      hint: "Reduce spend on underperforming areas",
+                    },
+                    {
+                      group: "growth" as const,
+                      heading: "⚙️ SETTINGS & IMPROVEMENTS",
+                      headingColor: "text-[var(--brand)]",
+                      hint: "Optimize setup and configuration",
+                    },
+                  ].map((sec) => {
+                    const cats = (analysis?.categories ?? []).filter(
+                      (c) => c.group === sec.group && c.quietReason !== "no_rows",
+                    );
+                    if (cats.length === 0) return null;
+                    return (
+                      <div key={sec.group}>
+                        <p
+                          className={`px-2.5 text-[10px] font-bold uppercase tracking-wider ${sec.headingColor}`}
+                        >
+                          {sec.heading}
+                        </p>
+                        <p className="px-2.5 pb-1 text-[10px] text-zinc-500">{sec.hint}</p>
+                        <div className="space-y-0.5">
+                          {cats.map((c) => {
+                            const isSel = selectedCategory === c.key;
+                            return (
+                              <button
+                                key={c.key}
+                                onClick={() => selectCategory(c.key)}
+                                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl border transition ${
                                   isSel
-                                    ? "text-violet-400 font-semibold"
-                                    : "text-zinc-100 font-medium"
+                                    ? "bg-violet-500/10 border-violet-500/40"
+                                    : "bg-zinc-900/60 border-zinc-700/50 hover:bg-zinc-800/70"
                                 }`}
                               >
-                                {c.label}
-                              </span>
-                              {c.count > 0 ? (
-                                <span className="flex items-center gap-1.5 shrink-0">
-                                  <span
-                                    className={`text-[9px] font-bold uppercase border rounded px-1 py-0.5 ${PRIORITY_PILL[c.priority]}`}
-                                  >
-                                    {c.priority}
-                                  </span>
-                                  <span className="text-[11px] text-zinc-400 font-semibold">
-                                    {c.count}
-                                  </span>
+                                <span aria-hidden className="text-[16px] leading-6 shrink-0">
+                                  {categoryIcon(c.key, c.label)}
                                 </span>
-                              ) : (
-                                <span className="w-4 h-4 rounded-full border border-[#00A63E] text-[#00A63E] flex items-center justify-center text-[10px] font-bold shrink-0">
-                                  ✓
+                                <span
+                                  className={`flex-1 truncate text-left text-[14px] ${
+                                    isSel
+                                      ? "text-violet-400 font-semibold"
+                                      : "text-zinc-100 font-medium"
+                                  }`}
+                                >
+                                  {c.label}
                                 </span>
-                              )}
-                            </button>
-                          );
-                        })}
+                                {c.count > 0 ? (
+                                  <span className="flex items-center gap-1.5 shrink-0">
+                                    <span
+                                      className={`text-[9px] font-bold uppercase border rounded px-1 py-0.5 ${PRIORITY_PILL[c.priority]}`}
+                                    >
+                                      {c.priority}
+                                    </span>
+                                    <span className="text-[11px] text-zinc-400 font-semibold">
+                                      {c.count}
+                                    </span>
+                                  </span>
+                                ) : (
+                                  <span className="w-4 h-4 rounded-full border border-[#00A63E] text-[#00A63E] flex items-center justify-center text-[10px] font-bold shrink-0">
+                                    ✓
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          </aside>
+            </aside>
 
-          <div ref={recsRef} className="flex-1 min-w-0 space-y-4 scroll-mt-4">
-            <div className="card-elevate rounded-2xl overflow-hidden">
-              {/* overflow-y-hidden: iOS Safari computes overflow-y to auto once
+            <div ref={recsRef} className="flex-1 min-w-0 space-y-4 scroll-mt-4">
+              <div className="card-elevate rounded-2xl overflow-hidden">
+                {/* overflow-y-hidden: iOS Safari computes overflow-y to auto once
                   overflow-x is auto, which let the strip scroll vertically inside
                   too. Pinning it to hidden keeps the scroll sideways only. */}
-              <div className="flex items-center gap-6 px-4 sm:px-5 border-b border-zinc-800 overflow-x-auto overflow-y-hidden scrollbar-none">
-                {(
-                  [
-                    ["open", "Recommendations", openCount],
-                    ["completed", "Completed", completedCount],
-                    ["dismissed", "Dismissed", dismissedCount],
-                  ] as const
-                ).map(([id, label, n]) => (
-                  <button
-                    key={id}
-                    onClick={() => setTab(id)}
-                    className={`shrink-0 flex items-center gap-2 py-3 text-[14px] font-semibold border-b-2 -mb-px whitespace-nowrap transition ${
-                      tab === id
-                        ? "border-[#8200DB] text-violet-400"
-                        : "border-transparent text-zinc-500 hover:text-zinc-400"
-                    }`}
-                  >
-                    {label}
-                    <span
-                      className={`text-[12px] font-semibold rounded-full px-2 py-0.5 ${
+                <div className="flex items-center gap-6 px-4 sm:px-5 border-b border-zinc-800 overflow-x-auto overflow-y-hidden scrollbar-none">
+                  {(
+                    [
+                      ["open", "Recommendations", openCount],
+                      ["completed", "Completed", completedCount],
+                      ["dismissed", "Dismissed", dismissedCount],
+                    ] as const
+                  ).map(([id, label, n]) => (
+                    <button
+                      key={id}
+                      onClick={() => setTab(id)}
+                      className={`shrink-0 flex items-center gap-2 py-3 text-[14px] font-semibold border-b-2 -mb-px whitespace-nowrap transition ${
                         tab === id
-                          ? "bg-violet-500/14 text-violet-400"
-                          : "bg-zinc-800 text-zinc-400"
+                          ? "border-[var(--brand)] text-foreground"
+                          : "border-transparent text-zinc-500 hover:text-zinc-400"
                       }`}
                     >
-                      {n}
+                      {label}
+                      <span
+                        className={`text-[12px] font-semibold rounded-full px-2 py-0.5 ${
+                          tab === id
+                            ? "bg-violet-500/14 text-violet-400"
+                            : "bg-zinc-800 text-zinc-400"
+                        }`}
+                      >
+                        {n}
+                      </span>
+                    </button>
+                  ))}
+                  {phrasing && (
+                    <span className="ml-auto py-2.5 text-[11px] text-zinc-500 whitespace-nowrap">
+                      Writing them up…
                     </span>
-                  </button>
-                ))}
-                {phrasing && (
-                  <span className="ml-auto py-2.5 text-[11px] text-zinc-500 whitespace-nowrap">
-                    Writing them up…
-                  </span>
-                )}
-              </div>
-
-              {loading && (
-                <div className="p-10 flex items-center justify-center">
-                  <div className="w-6 h-6 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin" />
+                  )}
                 </div>
-              )}
 
-              {!loading && loadError && (
-                <p className="px-5 py-8 text-[13px] text-zinc-400 text-center">{loadError}</p>
-              )}
+                {loading && (
+                  <div className="p-10 flex items-center justify-center">
+                    <div className="w-6 h-6 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin" />
+                  </div>
+                )}
 
-              {!marksStored && (
-                <p className="px-4 sm:px-5 py-2 text-[12px] text-amber-700 bg-amber-500/10 border-b border-amber-500/20">
-                  Dismissed and completed items are only remembered for this visit — run
-                  supabase/optimizer_marks.sql to keep them.
-                </p>
-              )}
+                {!loading && loadError && (
+                  <p className="px-5 py-8 text-[13px] text-zinc-400 text-center">{loadError}</p>
+                )}
 
-              {!loading &&
-                !loadError &&
-                (tab === "open" ? shown.length === 0 : history.length === 0) && (
-                  <p className="px-5 py-8 text-[13px] text-zinc-400 text-center">
-                    {tab === "open"
-                      ? "Nothing left to act on here."
-                      : `Nothing ${tab} yet — the buttons on each recommendation put them here.`}
+                {!marksStored && (
+                  <p className="px-4 sm:px-5 py-2 text-[12px] text-amber-700 bg-amber-500/10 border-b border-amber-500/20">
+                    Dismissed and completed items are only remembered for this visit — run
+                    supabase/optimizer_marks.sql to keep them.
                   </p>
                 )}
 
-              {tab !== "open" && history.length > 0 && (
-                <div className="px-4 sm:px-5 pt-4 pb-1">
-                  <h3 className="text-[16px] font-semibold text-zinc-100">
-                    {tab === "completed"
-                      ? "Completed Recommendations"
-                      : "Dismissed Recommendations"}
-                  </h3>
-                </div>
-              )}
+                {!loading &&
+                  !loadError &&
+                  (tab === "open" ? shown.length === 0 : history.length === 0) && (
+                    <p className="px-5 py-8 text-[13px] text-zinc-400 text-center">
+                      {tab === "open"
+                        ? "Nothing left to act on here."
+                        : `Nothing ${tab} yet — the buttons on each recommendation put them here.`}
+                    </p>
+                  )}
 
-              {/* Open tab: the live recommendations, actionable. */}
-              {!loading &&
-                tab === "open" &&
-                shown.map((rec) => (
-                  <RecommendationCard
-                    key={rec.id}
-                    rec={worded[rec.id] ? { ...rec, ...worded[rec.id] } : rec}
-                    impactLabel={analysis?.impactMetricLabel ?? "revenue"}
-                    impactFormat={analysis?.impactFormat === "number" ? "number" : "money"}
-                    denomDays={denomDays}
-                    state={marks[rec.id]?.state}
-                    stateAt={marks[rec.id]?.at}
-                    onDismiss={() => mark(rec.id, "dismissed", buildSnapshot(rec))}
-                    onComplete={() => mark(rec.id, "completed", buildSnapshot(rec))}
-                    onRestore={() => mark(rec.id, null)}
-                    onOpenAnalytics={() => openAnalytics(rec)}
-                  />
-                ))}
+                {tab !== "open" && history.length > 0 && (
+                  <div className="px-4 sm:px-5 pt-4 pb-1">
+                    <h3 className="text-[16px] font-semibold text-zinc-100">
+                      {tab === "completed"
+                        ? "Completed Recommendations"
+                        : "Dismissed Recommendations"}
+                    </h3>
+                  </div>
+                )}
 
-              {/* Completed / Dismissed tabs: the frozen snapshot stored with each
-                  mark — a history of what was recommended, not a rebuild. */}
-              {!loading &&
-                tab !== "open" &&
-                history.map((it) => {
-                  const rec = it.snapshot?.rec ?? it.live!;
-                  const explore = it.snapshot?.explore;
-                  return (
+                {/* Open tab: the live recommendations, actionable. */}
+                {!loading &&
+                  tab === "open" &&
+                  shown.map((rec) => (
                     <RecommendationCard
-                      key={it.id}
-                      rec={rec}
-                      impactLabel={
-                        it.snapshot?.impactLabel ?? analysis?.impactMetricLabel ?? "revenue"
-                      }
-                      impactFormat={
-                        it.snapshot?.impactFormat ??
-                        (analysis?.impactFormat === "number" ? "number" : "money")
-                      }
-                      state={tab === "completed" ? "completed" : "dismissed"}
-                      stateAt={it.at}
-                      analysisPeriod={it.snapshot?.analysisPeriod}
-                      onDismiss={() => mark(it.id, "dismissed")}
-                      onComplete={() => mark(it.id, "completed")}
-                      onRestore={() => mark(it.id, null)}
-                      onExplore={
-                        explore
-                          ? () => exploreSnapshot(explore)
-                          : it.live
-                            ? () => openAnalytics(it.live!)
-                            : undefined
+                      key={rec.id}
+                      rec={worded[rec.id] ? { ...rec, ...worded[rec.id] } : rec}
+                      impactLabel={analysis?.impactMetricLabel ?? "revenue"}
+                      impactFormat={analysis?.impactFormat === "number" ? "number" : "money"}
+                      denomDays={denomDays}
+                      state={marks[rec.id]?.state}
+                      stateAt={marks[rec.id]?.at}
+                      onDismiss={() => mark(rec.id, "dismissed", buildSnapshot(rec))}
+                      onComplete={() => mark(rec.id, "completed", buildSnapshot(rec))}
+                      onRestore={() => mark(rec.id, null)}
+                      onOpenAnalytics={() => openAnalytics(rec)}
+                      onDiscuss={() =>
+                        discussRecommendation(worded[rec.id] ? { ...rec, ...worded[rec.id] } : rec)
                       }
                     />
-                  );
-                })}
+                  ))}
+
+                {/* Completed / Dismissed tabs: the frozen snapshot stored with each
+                  mark — a history of what was recommended, not a rebuild. */}
+                {!loading &&
+                  tab !== "open" &&
+                  history.map((it) => {
+                    const rec = it.snapshot?.rec ?? it.live!;
+                    const explore = it.snapshot?.explore;
+                    return (
+                      <RecommendationCard
+                        key={it.id}
+                        rec={rec}
+                        impactLabel={
+                          it.snapshot?.impactLabel ?? analysis?.impactMetricLabel ?? "revenue"
+                        }
+                        impactFormat={
+                          it.snapshot?.impactFormat ??
+                          (analysis?.impactFormat === "number" ? "number" : "money")
+                        }
+                        state={tab === "completed" ? "completed" : "dismissed"}
+                        stateAt={it.at}
+                        analysisPeriod={it.snapshot?.analysisPeriod}
+                        onDismiss={() => mark(it.id, "dismissed")}
+                        onComplete={() => mark(it.id, "completed")}
+                        onRestore={() => mark(it.id, null)}
+                        onExplore={
+                          explore
+                            ? () => exploreSnapshot(explore)
+                            : it.live
+                              ? () => openAnalytics(it.live!)
+                              : undefined
+                        }
+                        onDiscuss={
+                          explore
+                            ? () => discussSnapshot(rec, explore)
+                            : it.live
+                              ? () => discussRecommendation(it.live!)
+                              : undefined
+                        }
+                      />
+                    );
+                  })}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

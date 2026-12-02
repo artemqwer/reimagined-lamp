@@ -1,9 +1,10 @@
 # MetricForge (ads-dashboard)
 
-E-commerce / advertising intelligence dashboard. Aggregates performance data
-from Google Ads, Meta Ads, Google Analytics 4 and Shopify (plus any data
-source an admin adds through the Admin Panel) into one dashboard with KPI
-cards, breakdown tables, trend charts and an AI analyst.
+AI-first e-commerce / advertising decision workspace. Aggregates performance
+data from Google Ads, Meta Ads, Google Analytics 4 and Shopify (plus any data
+source an admin adds through the Admin Panel), then puts AI findings and an
+evidence-backed action queue before the KPI cards, breakdown tables and trend
+charts.
 
 ## Tech stack
 
@@ -104,10 +105,19 @@ users, each seeing only their own account's rows.
 ### AI
 
 `src/lib/aiQuery.ts` / `src/lib/gemini.ts` + `/api/ai-chat`, `/api/ai-insights`
-— a Gemini-backed analyst that can call a `query_data` tool to fetch any
-breakdown on demand. System prompts and per-connector preset questions live
-in the `prompts` Supabase table, editable from the Admin Panel's Prompt
-Library (falls back to built-in defaults when the table is empty/unset up).
+— an analyst that can call a `query_data` tool to fetch any breakdown on demand.
+The source Overview opens with a proactive **AI Decision Brief** (findings,
+impact, confidence and a Discuss with AI action). It runs once per source and
+period, caches successful briefs in session storage, and stays synchronized
+with the 7/14/30/90-day selector. **AI Decision Center**
+(`/ai-optimizer`) turns account-wide analysis into a prioritized action queue.
+Both chat conversations and insight-only briefs are saved to chat history.
+Chat and insights also receive the user's active goals, AI focus, margin and
+period-scoped business events; recommendations in AI Decision Center can be
+handed back to chat with their original filters, period and evidence.
+System prompts and per-connector preset questions live in the `prompts`
+Supabase table, editable from the Admin Panel's Prompt Library (falls back to
+built-in defaults when the table is empty/unset up).
 
 ## Project structure
 
@@ -176,10 +186,10 @@ everyone once.
 
 Environments map like this:
 
-| Vercel     | branch    | Supabase         | Vertex AI project |
-| ---------- | --------- | ---------------- | ----------------- |
-| Production | `main`    | `metricforge-prod` | `metricforge-prod`  |
-| Preview    | any other | `metricforge-dev`  | `metricforge-dev`   |
+| Vercel     | branch    | Supabase           | Vertex AI project  |
+| ---------- | --------- | ------------------ | ------------------ |
+| Production | `main`    | `metricforge-prod` | `metricforge-prod` |
+| Preview    | any other | `metricforge-dev`  | `metricforge-dev`  |
 
 The split is enforced by GCP, not by the app: each workload-identity provider
 pins the Vercel `environment` claim, so a preview deployment cannot obtain a

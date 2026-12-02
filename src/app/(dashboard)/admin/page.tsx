@@ -1,5 +1,6 @@
 "use client";
 
+import WorkspaceHeading from "@/components/WorkspaceHeading";
 import { useState, useMemo, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -1251,10 +1252,11 @@ export default function AdminPage() {
     );
 
   return (
-    <div className="px-4 sm:px-6 py-6 min-h-screen">
+    <div className="workspace-page">
       {toast && (
         <div
-          className={`fixed top-5 right-5 z-[60] flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg text-[13px] font-medium ${toast.type === "success" ? "bg-green-500/10 border border-green-500/20 text-green-700" : "bg-red-500/10 border border-red-500/20 text-red-700"}`}
+          role="status"
+          className={`workspace-toast fixed z-[60] flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg text-[13px] font-medium ${toast.type === "success" ? "bg-green-500/10 border border-green-500/20 text-green-700" : "bg-red-500/10 border border-red-500/20 text-red-700"}`}
         >
           {toast.text}
         </div>
@@ -1268,33 +1270,31 @@ export default function AdminPage() {
         />
       )}
 
-      {/* Header */}
-      <div className="flex items-start justify-between gap-3 mb-5 flex-wrap">
-        <div>
-          <h1 className="text-[20px] sm:text-[24px] font-bold text-zinc-100">Control Room</h1>
-          <p className="text-[13px] text-zinc-500 mt-0.5">
-            Manage users, subscriptions and analytics
-          </p>
-        </div>
-        <button
-          onClick={exportCSV}
-          className="flex items-center gap-2 bg-[var(--brand)] hover:brightness-110 text-white text-[13px] font-semibold px-4 py-2 rounded-xl transition"
-        >
-          <svg
-            width="15"
-            height="15"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
+      <WorkspaceHeading
+        title="Control Room"
+        description="Manage users, subscriptions, data sources and AI prompts."
+        scope="Administration"
+        actions={
+          <button
+            onClick={exportCSV}
+            className="flex items-center gap-2 bg-[var(--brand)] hover:brightness-110 text-white text-[13px] font-semibold px-4 py-2 rounded-xl transition"
           >
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-            <polyline points="7 10 12 15 17 10" />
-            <line x1="12" y1="15" x2="12" y2="3" />
-          </svg>
-          Export Data
-        </button>
-      </div>
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            >
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            Export CSV
+          </button>
+        }
+      />
 
       {/* Tabs */}
       {/* The tabs scroll rather than widening the page: four of them don't fit a

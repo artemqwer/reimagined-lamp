@@ -1,5 +1,6 @@
 "use client";
 
+import AnchoredPopup from "@/components/AnchoredPopup";
 import React, { useMemo, useState } from "react";
 import { useCrossFilter } from "@/lib/store";
 import {
@@ -44,6 +45,7 @@ import type { CustomEvent } from "../_data/types";
 // gap, which read as a missing element rather than as a deliberate absence.
 
 interface TabContentProps {
+  detailed?: boolean;
   activeTab: number;
   isMobile: boolean;
   isLoading?: boolean;
@@ -111,6 +113,7 @@ interface TabContentProps {
 }
 
 export default function TabContent({
+  detailed = false,
   activeTab,
   isMobile,
   isLoading = false,
@@ -161,13 +164,15 @@ export default function TabContent({
   onDeleteEvent,
   onEditEvent,
 }: TabContentProps) {
+  const [chartOptionsOpen, setChartOptionsOpen] = useState(false);
   const [legendExpanded, setLegendExpanded] = useState(false);
-  // Trends chart view modes: plain bars, smooth stacked areas, or running total.
-  const [chartMode, setChartMode] = useState<"columns" | "spline" | "cumulative">("columns");
+  const [chartMode, setChartMode] = useState<"trend" | "columns" | "spline" | "cumulative">(
+    detailed ? "columns" : "trend",
+  );
   // Chart density: user-controlled height so the dashboard flexes to taste.
-  const [chartScale, setChartScale] = useState<"s" | "m" | "l">("m");
+  const [chartScale, setChartScale] = useState<"s" | "m" | "l">(detailed ? "m" : "s");
   const scaleH = {
-    s: "h-[240px] sm:h-[300px] lg:h-[340px]",
+    s: "h-[205px] sm:h-[218px]",
     m: "h-[300px] sm:h-[380px] lg:h-[440px]",
     l: "h-[360px] sm:h-[460px] lg:h-[540px]",
   }[chartScale];
@@ -220,7 +225,7 @@ export default function TabContent({
   return (
     <>
       {/* Chart controls */}
-      <div className="flex items-center gap-2 mb-4 text-[14px]">
+      <div className="flex items-center gap-2 mb-2 text-[12px]">
         {activeTab === 0 && (
           <div className="flex items-center gap-2 min-w-0 flex-1">
             {/* Metric dropdown. min-w-0 (not flex-1) so short labels sit compact next
@@ -232,7 +237,7 @@ export default function TabContent({
                   onChartMetricOpenChange(!chartMetricOpen);
                   onChartGroupByOpenChange(false);
                 }}
-                className="flex w-full items-center justify-start gap-1 min-w-0 text-[15px] sm:text-[16px] font-medium text-zinc-100 tracking-[-0.3px] overflow-hidden cursor-pointer hover:opacity-80 transition"
+                className="flex w-full items-center justify-start gap-1 min-w-0 text-[12px] font-medium text-zinc-100 overflow-hidden cursor-pointer hover:opacity-80 transition"
               >
                 <span className="truncate min-w-0">{chartMetricLabel}</span>
                 <svg
@@ -253,7 +258,11 @@ export default function TabContent({
                     className="fixed inset-0 z-40"
                     onClick={() => onChartMetricOpenChange(false)}
                   />
-                  <div className="absolute left-0 top-full mt-1.5 w-[155px] glass rounded-xl shadow-lg z-50 py-1 overflow-hidden animate-in fade-in zoom-in-95 duration-150 origin-top">
+                  <AnchoredPopup
+                    width={155}
+                    onClose={() => onChartMetricOpenChange(false)}
+                    className="py-1"
+                  >
                     {CHART_METRICS.map((m) => (
                       <button
                         key={m.key}
@@ -279,11 +288,11 @@ export default function TabContent({
                         )}
                       </button>
                     ))}
-                  </div>
+                  </AnchoredPopup>
                 </>
               )}
             </div>
-            <span className="text-zinc-500 text-[15px] sm:text-[16px] shrink-0">by</span>
+            <span className="text-zinc-500 text-[12px] shrink-0">by</span>
             {/* GroupBy dropdown — same as the metric: min-w-0 + w-full button so it
                 stays compact when short and truncates (never overlaps) when long. */}
             <div className="relative min-w-0">
@@ -292,7 +301,7 @@ export default function TabContent({
                   onChartGroupByOpenChange(!chartGroupByOpen);
                   onChartMetricOpenChange(false);
                 }}
-                className="flex w-full items-center justify-start gap-1 min-w-0 text-[15px] sm:text-[16px] font-medium text-zinc-100 tracking-[-0.3px] overflow-hidden cursor-pointer hover:opacity-80 transition"
+                className="flex w-full items-center justify-start gap-1 min-w-0 text-[12px] font-medium text-zinc-100 overflow-hidden cursor-pointer hover:opacity-80 transition"
               >
                 <span className="truncate min-w-0">{groupByLabel(chartGroupBy)}</span>
                 <svg
@@ -313,7 +322,11 @@ export default function TabContent({
                     className="fixed inset-0 z-40"
                     onClick={() => onChartGroupByOpenChange(false)}
                   />
-                  <div className="absolute left-0 top-full mt-1.5 w-[175px] glass rounded-xl shadow-lg z-50 py-1 overflow-hidden animate-in fade-in zoom-in-95 duration-150 origin-top">
+                  <AnchoredPopup
+                    width={175}
+                    onClose={() => onChartGroupByOpenChange(false)}
+                    className="py-1"
+                  >
                     {CHART_GROUPBY.map((g) => (
                       <button
                         key={g}
@@ -339,7 +352,7 @@ export default function TabContent({
                         )}
                       </button>
                     ))}
-                  </div>
+                  </AnchoredPopup>
                 </>
               )}
             </div>
@@ -404,7 +417,7 @@ export default function TabContent({
           <div className="relative shrink-0">
             <button
               onClick={() => onGranularityOpenChange(!granularityOpen)}
-              className="flex items-center gap-2 bg-zinc-800/50 border border-zinc-700/60 rounded-xl px-4 py-2 cursor-pointer hover:bg-zinc-800/60 whitespace-nowrap text-[14px] font-medium text-zinc-400"
+              className="workspace-control"
             >
               {granularity.charAt(0).toUpperCase() + granularity.slice(1)}
               <svg
@@ -425,7 +438,12 @@ export default function TabContent({
                   className="fixed inset-0 z-40"
                   onClick={() => onGranularityOpenChange(false)}
                 />
-                <div className="absolute right-0 top-full mt-1.5 w-[120px] glass rounded-xl shadow-lg z-50 py-1 overflow-hidden animate-in fade-in zoom-in-95 duration-150 origin-top-right">
+                <AnchoredPopup
+                  width={120}
+                  onClose={() => onGranularityOpenChange(false)}
+                  className="py-1"
+                  align="end"
+                >
                   {(["days", "weeks", "months"] as const).map((g) => (
                     <button
                       key={g}
@@ -450,7 +468,7 @@ export default function TabContent({
                       )}
                     </button>
                   ))}
-                </div>
+                </AnchoredPopup>
               </>
             )}
           </div>
@@ -475,7 +493,7 @@ export default function TabContent({
           return (
             <div key={chartKey} className="chart-fade">
               <div className="sm:overflow-x-auto scrollbar-none -mx-1 px-1 outline-none focus:outline-none">
-                <div className={`${scaleH} sm:min-w-[600px] relative`}>
+                <div className="relative">
                   {!metricHasValue && (
                     <div className="absolute inset-y-0 left-12 right-4 sm:left-16 sm:right-6 z-10 flex items-center justify-center pointer-events-none">
                       {isLoading ? (
@@ -500,7 +518,7 @@ export default function TabContent({
                     </div>
                   )}
                   {/* View modes + peak/avg strip */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3 px-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1 px-1">
                     <p className="text-[12px] text-zinc-500">
                       {trendStats.peakDate && (
                         <>
@@ -518,192 +536,238 @@ export default function TabContent({
                         </>
                       )}
                     </p>
-                    <div className="flex items-center gap-1 bg-zinc-800/50 rounded-xl p-1">
-                      {(
-                        [
-                          ["columns", "Columns"],
-                          ["spline", "Spline Area"],
-                          ["cumulative", "Cumulative"],
-                        ] as const
-                      ).map(([mode, label]) => (
-                        <button
-                          key={mode}
-                          onClick={() => setChartMode(mode)}
-                          className={`px-3 py-1.5 rounded-xl text-[12.5px] font-medium transition ${
-                            chartMode === mode
-                              ? "bg-zinc-900 text-[var(--brand-fg)] shadow-sm"
-                              : "text-zinc-400 hover:text-zinc-200"
-                          }`}
+                    <div className="shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setChartOptionsOpen((open) => !open)}
+                        aria-expanded={chartOptionsOpen}
+                        className="workspace-control"
+                        aria-label="Chart options"
+                        title="Chart options"
+                      >
+                        •••
+                      </button>
+                      {chartOptionsOpen && (
+                        <AnchoredPopup
+                          width={220}
+                          align="end"
+                          onClose={() => setChartOptionsOpen(false)}
+                          className="p-2 space-y-1"
                         >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                    <div
-                      className="flex items-center gap-1 bg-zinc-800/50 rounded-xl p-1"
-                      title="Chart height"
-                    >
-                      {(
-                        [
-                          ["s", "S"],
-                          ["m", "M"],
-                          ["l", "L"],
-                        ] as const
-                      ).map(([s, label]) => (
-                        <button
-                          key={s}
-                          onClick={() => setChartScale(s)}
-                          className={`w-7 py-1.5 rounded-xl text-[12px] font-semibold transition ${
-                            chartScale === s
-                              ? "bg-zinc-900 text-[var(--brand-fg)] shadow-sm"
-                              : "text-zinc-500 hover:text-zinc-300"
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      ))}
+                          <div className="flex flex-wrap items-center gap-1 bg-zinc-800/50 rounded-xl p-1">
+                            {(
+                              [
+                                ["trend", "Trend"],
+                                ["columns", "Columns"],
+                                ["spline", "Spline Area"],
+                                ["cumulative", "Cumulative"],
+                              ] as const
+                            ).map(([mode, label]) => (
+                              <button
+                                key={mode}
+                                onClick={() => setChartMode(mode)}
+                                className={`px-3 py-1.5 rounded-xl text-[12.5px] font-medium transition ${
+                                  chartMode === mode
+                                    ? "bg-zinc-900 text-[var(--brand-fg)] shadow-sm"
+                                    : "text-zinc-400 hover:text-zinc-200"
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                          <div
+                            className="flex flex-wrap items-center gap-1 bg-zinc-800/50 rounded-xl p-1"
+                            title="Chart height"
+                          >
+                            {(
+                              [
+                                ["s", "S"],
+                                ["m", "M"],
+                                ["l", "L"],
+                              ] as const
+                            ).map(([s, label]) => (
+                              <button
+                                key={s}
+                                onClick={() => setChartScale(s)}
+                                className={`w-7 py-1.5 rounded-xl text-[12px] font-semibold transition ${
+                                  chartScale === s
+                                    ? "bg-zinc-900 text-[var(--brand-fg)] shadow-sm"
+                                    : "text-zinc-500 hover:text-zinc-300"
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                        </AnchoredPopup>
+                      )}
                     </div>
                   </div>
-                  <ResponsiveContainer width="100%" height="100%">
-                    <ComposedChart
-                      data={chartRows}
-                      barCategoryGap="18%"
-                      margin={{ top: 28, right: 10, left: -10, bottom: isMobile ? 0 : 4 }}
-                    >
-                      <CartesianGrid vertical={false} strokeDasharray="1 4" stroke="#27272A" />
-                      <XAxis
-                        dataKey="date"
-                        tick={
-                          isMobile && chartRows.length > 8
-                            ? false
-                            : (p) => <BarXTick {...p} data={chartRows} />
-                        }
-                        axisLine={{ stroke: "#3F3F46", strokeWidth: 1 }}
-                        tickLine={false}
-                        height={isMobile && aggregatedBarData.length > 8 ? 4 : 30}
-                      />
-                      <YAxis
-                        domain={[0, "auto"]}
-                        tick={{ fontSize: 12, fill: "#71717A" }}
-                        axisLine={{ stroke: "#3F3F46", strokeWidth: 1 }}
-                        tickLine={false}
-                        tickFormatter={(v) =>
-                          chartMetricIsMoney ? fmtChartMoney(v) : fmtChartNum(v)
-                        }
-                      />
-                      <Tooltip
-                        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                        content={(p: any) => <ChartTooltip {...p} isMoney={chartMetricIsMoney} />}
-                        cursor={{ fill: "rgba(99, 102, 241, 0.05)" }}
-                      />
-                      {chartSeries.map(({ name, color }) => {
-                        const visibleLast = chartSeries.filter(({ name: n }) => {
-                          const isHidden = hiddenSeries.has(n);
-                          return !isHidden && (rowTypeFilter === null || rowTypeFilter.has(n));
-                        });
-                        const isVisibleTop =
-                          visibleLast.length > 0 &&
-                          visibleLast[visibleLast.length - 1].name === name;
-                        const isHidden =
-                          hiddenSeries.has(name) ||
-                          (rowTypeFilter !== null && !rowTypeFilter.has(name));
-                        const isCampaignGroupBy = chartGroupBy === "Campaign";
-                        // Tapping a segment used to filter the dashboard to
-                        // that campaign. People tap it to read the tooltip —
-                        // on a phone there is no other way to see the value —
-                        // and landed in a filtered view they hadn't asked for.
-                        // Reading is now all a segment does here. The dimming
-                        // stays: it still reflects a filter set elsewhere.
-                        // Drill-down is OFF for every connector (was already off
-                        // for Google Ads): clicking a bar must not filter, swap the
-                        // table, or descend a level — the chart only visualises.
-                        // Shared here so no current or future source re-enables it.
-                        const drillDown = false;
-                        const isOthers = name === "Others";
-                        // Spline Area mode: smooth stacked areas instead of columns.
-                        if (chartMode === "spline") {
-                          return (
-                            <Area
-                              key={name}
-                              dataKey={name}
-                              stackId="a"
-                              type="monotone"
-                              stroke={color}
-                              strokeWidth={2}
-                              fill={color}
-                              fillOpacity={0.22}
-                              hide={isHidden}
-                              isAnimationActive={true}
-                              animationDuration={700}
-                              animationEasing="ease-out"
-                            />
-                          );
-                        }
-                        const isBarSelected =
-                          isCampaignGroupBy &&
-                          (isOthers
-                            ? othersSelected
-                            : (filters["campaign_selected"] ?? []).includes(name));
-                        // Removed renderColumnTopLabel because we use a dedicated Line component for labels
-                        return (
-                          <Bar
-                            key={name}
-                            dataKey={name}
-                            stackId="a"
-                            fill={color}
-                            fillOpacity={
-                              isCampaignGroupBy && selectedCampaignCount > 0 && !isBarSelected
-                                ? 0.35
-                                : 1
+                  <div className={scaleH}>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <ComposedChart
+                        data={chartRows}
+                        barCategoryGap="18%"
+                        margin={{ top: 12, right: 10, left: -10, bottom: isMobile ? 0 : 4 }}
+                      >
+                        <CartesianGrid
+                          vertical={false}
+                          strokeDasharray="3 5"
+                          stroke="var(--border)"
+                        />
+                        <XAxis
+                          dataKey="date"
+                          tick={
+                            isMobile && chartRows.length > 8
+                              ? false
+                              : (p) => <BarXTick {...p} data={chartRows} />
+                          }
+                          axisLine={{ stroke: "#3F3F46", strokeWidth: 1 }}
+                          tickLine={false}
+                          height={isMobile && aggregatedBarData.length > 8 ? 4 : 30}
+                        />
+                        <YAxis
+                          domain={[0, "auto"]}
+                          tick={{ fontSize: 12, fill: "#71717A" }}
+                          axisLine={{ stroke: "#3F3F46", strokeWidth: 1 }}
+                          tickLine={false}
+                          tickFormatter={(v) =>
+                            chartMetricIsMoney ? fmtChartMoney(v) : fmtChartNum(v)
+                          }
+                        />
+                        <Tooltip
+                          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                          content={(p: any) => <ChartTooltip {...p} isMoney={chartMetricIsMoney} />}
+                          cursor={{ fill: "rgba(99, 102, 241, 0.05)" }}
+                        />
+                        {chartMode === "trend" && (
+                          <Area
+                            name={chartMetricLabel}
+                            dataKey="visibleTotal"
+                            type="linear"
+                            stroke="var(--workspace-chart-line)"
+                            strokeWidth={2.6}
+                            fill="var(--workspace-chart-line)"
+                            fillOpacity={0.13}
+                            dot={
+                              chartRows.length <= 20
+                                ? { r: 2, fill: "var(--workspace-chart-line)" }
+                                : false
                             }
-                            hide={isHidden}
-                            radius={[6, 6, 6, 6]}
-                            isAnimationActive={true}
-                            animationDuration={700}
-                            animationEasing="ease-out"
-                            style={drillDown ? { cursor: "pointer" } : undefined}
-                            onClick={
-                              drillDown
-                                ? () => {
-                                    if (isOthers) {
-                                      // Toggle the whole Others campaign set.
-                                      if (othersSelected || othersNames.length === 0)
-                                        clearFilter("campaign_selected");
-                                      else setFilter("campaign_selected", othersNames);
-                                    } else if (isBarSelected && selectedCampaignCount === 1) {
-                                      clearFilter("campaign_selected");
-                                    } else {
-                                      selectSingle("campaign_selected", name);
-                                    }
-                                  }
-                                : undefined
+                            isAnimationActive={false}
+                          />
+                        )}
+                        {chartMode !== "trend" &&
+                          chartSeries.map(({ name, color }) => {
+                            const visibleLast = chartSeries.filter(({ name: n }) => {
+                              const isHidden = hiddenSeries.has(n);
+                              return !isHidden && (rowTypeFilter === null || rowTypeFilter.has(n));
+                            });
+                            const isVisibleTop =
+                              visibleLast.length > 0 &&
+                              visibleLast[visibleLast.length - 1].name === name;
+                            const isHidden =
+                              hiddenSeries.has(name) ||
+                              (rowTypeFilter !== null && !rowTypeFilter.has(name));
+                            const isCampaignGroupBy = chartGroupBy === "Campaign";
+                            // Tapping a segment used to filter the dashboard to
+                            // that campaign. People tap it to read the tooltip —
+                            // on a phone there is no other way to see the value —
+                            // and landed in a filtered view they hadn't asked for.
+                            // Reading is now all a segment does here. The dimming
+                            // stays: it still reflects a filter set elsewhere.
+                            // Drill-down is OFF for every connector (was already off
+                            // for Google Ads): clicking a bar must not filter, swap the
+                            // table, or descend a level — the chart only visualises.
+                            // Shared here so no current or future source re-enables it.
+                            const drillDown = false;
+                            const isOthers = name === "Others";
+                            // Spline Area mode: smooth stacked areas instead of columns.
+                            if (chartMode === "spline") {
+                              return (
+                                <Area
+                                  key={name}
+                                  dataKey={name}
+                                  stackId="a"
+                                  type="monotone"
+                                  stroke={color}
+                                  strokeWidth={2}
+                                  fill={color}
+                                  fillOpacity={0.22}
+                                  hide={isHidden}
+                                  isAnimationActive={true}
+                                  animationDuration={700}
+                                  animationEasing="ease-out"
+                                />
+                              );
                             }
-                          ></Bar>
-                        );
-                      })}
-                      {/* Spline overlay: total across visible series, so the columns
-                          always read against a smooth trend line (never "just bars"). */}
-                      <Line
-                        type="monotone"
-                        dataKey={
-                          ((row: Record<string, string | number>) =>
-                            chartSeries
-                              .filter(({ name }) => !hiddenSeries.has(name))
-                              .reduce(
-                                (s, { name }) => s + ((row[name] as number) || 0),
-                                0,
-                              )) as never
-                        }
-                        stroke="var(--brand-fg)"
-                        strokeWidth={2}
-                        strokeOpacity={0.9}
-                        dot={false}
-                        activeDot={{ r: 3.5, fill: "var(--brand-fg)", strokeWidth: 0 }}
-                        isAnimationActive={false}
-                        hide={chartMode !== "columns"}
-                      />
-                    </ComposedChart>
-                  </ResponsiveContainer>
+                            const isBarSelected =
+                              isCampaignGroupBy &&
+                              (isOthers
+                                ? othersSelected
+                                : (filters["campaign_selected"] ?? []).includes(name));
+                            // Removed renderColumnTopLabel because we use a dedicated Line component for labels
+                            return (
+                              <Bar
+                                key={name}
+                                dataKey={name}
+                                stackId="a"
+                                fill={color}
+                                fillOpacity={
+                                  isCampaignGroupBy && selectedCampaignCount > 0 && !isBarSelected
+                                    ? 0.35
+                                    : 1
+                                }
+                                hide={isHidden}
+                                radius={[6, 6, 6, 6]}
+                                isAnimationActive={true}
+                                animationDuration={700}
+                                animationEasing="ease-out"
+                                style={drillDown ? { cursor: "pointer" } : undefined}
+                                onClick={
+                                  drillDown
+                                    ? () => {
+                                        if (isOthers) {
+                                          // Toggle the whole Others campaign set.
+                                          if (othersSelected || othersNames.length === 0)
+                                            clearFilter("campaign_selected");
+                                          else setFilter("campaign_selected", othersNames);
+                                        } else if (isBarSelected && selectedCampaignCount === 1) {
+                                          clearFilter("campaign_selected");
+                                        } else {
+                                          selectSingle("campaign_selected", name);
+                                        }
+                                      }
+                                    : undefined
+                                }
+                              ></Bar>
+                            );
+                          })}
+                        {chartMode !== "trend" && (
+                          <Line
+                            type="monotone"
+                            dataKey={
+                              ((row: Record<string, string | number>) =>
+                                chartSeries
+                                  .filter(({ name }) => !hiddenSeries.has(name))
+                                  .reduce(
+                                    (s, { name }) => s + ((row[name] as number) || 0),
+                                    0,
+                                  )) as never
+                            }
+                            stroke="var(--brand-fg)"
+                            strokeWidth={2}
+                            strokeOpacity={0.9}
+                            dot={false}
+                            activeDot={{ r: 3.5, fill: "var(--brand-fg)", strokeWidth: 0 }}
+                            isAnimationActive={false}
+                            hide={chartMode !== "columns"}
+                          />
+                        )}
+                      </ComposedChart>
+                    </ResponsiveContainer>
+                  </div>
                 </div>
                 {/* Timeline for Mobile */}
                 <div className="sm:hidden">

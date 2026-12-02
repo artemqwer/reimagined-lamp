@@ -169,12 +169,12 @@ export default function ForecastPanel({
               <span className="font-semibold">
                 {confidence}% of {periodNoun}
               </span>
-              ), our AI model projects the following outcomes for {periodNoun}-end:
+              ), a linear projection estimates the following outcomes for {periodNoun}-end:
             </p>
           </div>
         </div>
         <span className="text-[12px] font-semibold px-2 py-1 rounded-xl bg-violet-500/14 text-violet-400 shrink-0">
-          {confidence}% Confidence
+          {confidence}% Data coverage
         </span>
       </div>
 
@@ -248,7 +248,7 @@ export default function ForecastPanel({
       >
         Forecast Methodology
         <span className="font-normal text-zinc-400">
-          · Current accuracy: {confidence}% (based on {confidence}% {periodNoun} completion)
+          · Data coverage: {confidence}% of {periodNoun} completed
         </span>
         <svg
           width="14"
@@ -270,7 +270,7 @@ export default function ForecastPanel({
             scaled, since multiplying an average by the days remaining means nothing.
           </p>
           <p className="text-[12px] text-zinc-400">
-            Confidence is how much of the period is already real data — currently {confidence}%.{" "}
+            Data coverage is how much of the period is already real data — currently {confidence}%.{" "}
             {BAND_TEXT[band]}.
           </p>
           <p className="text-[12px] text-zinc-500">

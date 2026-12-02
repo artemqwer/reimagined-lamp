@@ -57,7 +57,23 @@ interface DimGroup {
   dimension: string;
   rows: DimRow[];
 }
-interface DashboardContext {
+interface BusinessContext {
+  goals?: {
+    period: string;
+    aiFocus: string | null;
+    marginPct: number;
+    targets: { metric: string; target: number | null; auto: boolean }[];
+  } | null;
+  events?: {
+    title: string;
+    category: string;
+    startDate: string;
+    endDate: string;
+    description?: string;
+  }[];
+}
+
+interface DashboardContext extends BusinessContext {
   dateRange: string;
   connected: boolean;
   dataSource: string | null;
@@ -175,6 +191,24 @@ Data source status: ${dataStatus}
       });
     });
     prompt += "\n";
+  }
+
+  if (ctx.goals) {
+    prompt += `USER'S BUSINESS GOALS (${ctx.goals.period}):\n`;
+    prompt += `  • Primary AI focus: ${ctx.goals.aiFocus ?? "not set"}\n`;
+    prompt += `  • Gross margin assumption: ${ctx.goals.marginPct}%\n`;
+    ctx.goals.targets.forEach((goal) => {
+      prompt += `  • ${goal.metric}: ${goal.auto ? "derived automatically from related goals" : (goal.target ?? "no target")}\n`;
+    });
+    prompt += `Treat these targets and the AI focus as the user's priorities, not as actual performance. Compare them with actuals only when the goal period and dashboard period align; otherwise state the period difference.\n\n`;
+  }
+
+  if (ctx.events?.length) {
+    prompt += `USER-RECORDED BUSINESS EVENTS IN / OVERLAPPING THIS PERIOD:\n`;
+    ctx.events.forEach((event) => {
+      prompt += `  • ${event.startDate}${event.endDate !== event.startDate ? ` to ${event.endDate}` : ""} — ${event.title} [${event.category}]${event.description ? `: ${event.description}` : ""}\n`;
+    });
+    prompt += `Use events as possible context for performance changes, but timing alone does not prove causation.\n\n`;
   }
 
   prompt += `MULTI-STEP EXECUTION (IMPORTANT):

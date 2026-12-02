@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   activeGoals,
   effectiveTarget,
@@ -10,7 +10,6 @@ import {
   lastNDaysRange,
   periodFor,
   periodKind,
-  periodPositionText,
   periodProgress,
   periodRange,
   resolveAiFocus,
@@ -31,8 +30,7 @@ import type { TimelineEvent } from "@/lib/smartGoalEvents";
 import { detectAnomalies } from "@/lib/smartGoalAnomalies";
 import { holidaysBetween } from "@/lib/holidays";
 import GoalSettingsModal from "./_components/GoalSettingsModal";
-import AchievementCenter from "./_components/AchievementCenter";
-import GoalProgressChart, { CHART_INSET } from "./_components/GoalProgressChart";
+import GoalLedger from "./_components/GoalLedger";
 import AddCustomEventModal, { type EditableEvent } from "./_components/AddCustomEventModal";
 import ForecastPanel from "./_components/ForecastPanel";
 import Timeline from "@/app/(dashboard)/_dashboard/_components/Timeline";
@@ -219,7 +217,7 @@ export default function SmartGoalsPage() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const [hoverKey, setHoverKey] = useState<string | null>(null);
+  const [view, setView] = useState<"targets" | "events" | "outlook">("targets");
   const [timelineOpen, setTimelineOpen] = useState(false);
 
   // The goal settings carry a "keep the timeline expanded" switch; honour it as
@@ -436,20 +434,14 @@ export default function SmartGoalsPage() {
       ? `${progress.bucketsRemaining} ${granularity === "daily" ? "days" : "months"} left`
       : "";
 
-  const chartRef = useRef<HTMLDivElement>(null);
-  const handleSelectMetric = (metric: string) => {
-    setSelected(metric);
-    if (typeof window !== "undefined" && window.innerWidth < 768) {
-      chartRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-  };
-
-  // The chart follows the selected card, defaulting to whatever the AI is
-  // focused on — the goal the account is actually being run for.
   const focus = settings ? resolveAiFocus(settings) : null;
-  const charted = selected && goals.some((g) => g.metric === selected) ? selected : focus;
+  const charted = statuses.some((status) => status.metric === selected)
+    ? selected
+    : statuses.some((status) => status.metric === focus)
+      ? focus
+      : (statuses[0]?.metric ?? null);
   const chartedDef = charted ? metricOf(charted) : undefined;
-  const chartSeries = useMemo(
+  const history = useMemo(
     () =>
       chartedDef && settings
         ? goalSeries(chartedDef, buckets, targets[chartedDef.key] ?? null, settings.marginPct)
@@ -638,11 +630,12 @@ export default function SmartGoalsPage() {
   const editable = !progress.completed;
 
   return (
-    <div className="p-4 sm:p-6 space-y-4 max-w-[1600px]">
+    <div className="workspace-page redesign-goals">
       {/* The section's name and controls on the page itself, then one card
           holding the platform tabs and the achievement centre together. */}
       <PageSourceTabs
-        title="Watchtower"
+        title="Goals & events"
+        description={`${CONNECTORS[activeConnector]?.label ?? activeConnector} · ${formatPeriod(period)}`}
         feature="smartGoals"
         actions={
           <>
@@ -683,30 +676,38 @@ export default function SmartGoalsPage() {
             )}
           </>
         }
-      >
-        {/* The achievement centre lives inside the section's card, under the
-            platform tabs — one block, rather than a header panel and a second
-            panel that happen to be adjacent. */}
-        {!loading && !settingsError && settings && statuses.length > 0 && (
-          <AchievementCenter
-            health={health}
-            statuses={statuses}
-            metrics={metrics}
-            goalsConfig={settings.goals}
-            aiFocus={focus}
-            selected={charted}
-            completed={progress.completed}
-            onSelect={handleSelectMetric}
-            onReorder={reorder}
-            positionText={periodPositionText(progress)}
-            daysLeftLabel={daysLeftLabel}
-            marginNote={`${Math.round(settings.marginPct)}% margin`}
-            bare
-          />
-        )}
-      </PageSourceTabs>
+      />
 
-      {loading && (
+      <section className="card-elevate planning-banner">
+        <div>
+          <p className="workspace-overline">Planning period</p>
+          <h2>{formatPeriod(period)}</h2>
+          <p>
+            {progress.completed
+              ? "Completed period"
+              : progress.future
+                ? "Upcoming period"
+                : daysLeftLabel}
+          </p>
+        </div>
+        {health.total > 0 && <p className="planning-summary">{health.summaryText}</p>}
+      </section>
+
+      <nav className="ledger-navigation" aria-label="Goals sections">
+        {(
+          [
+            ["targets", "Targets"],
+            ["events", "Events"],
+            ["outlook", progress.completed ? "Results" : "Outlook"],
+          ] as const
+        ).map(([key, label]) => (
+          <button key={key} type="button" aria-pressed={view === key} onClick={() => setView(key)}>
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      {view !== "events" && loading && (
         <div className="card-elevate rounded-2xl p-10 flex items-center justify-center">
           <div className="w-6 h-6 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin" />
         </div>
@@ -714,7 +715,7 @@ export default function SmartGoalsPage() {
 
       {/* The load failed. Deliberately NOT the empty state: that would claim
           the goals don't exist and offer to replace them. */}
-      {!loading && settingsError && (
+      {view !== "events" && !loading && settingsError && (
         <div className="card-elevate rounded-2xl p-8 text-center">
           <p className="text-[15px] font-bold text-zinc-100 mb-1">Couldn&apos;t load your goals</p>
           <p className="text-[13px] text-zinc-400 mb-4">{settingsError}</p>
@@ -729,7 +730,7 @@ export default function SmartGoalsPage() {
 
       {/* Empty state — no goals for this period. Nothing else can be shown
           without them: there is no progress to track and no basis for advice. */}
-      {!loading && !settingsError && !settings && (
+      {view !== "events" && !loading && !settingsError && !settings && (
         <div className="card-elevate rounded-2xl px-5 py-8 sm:p-12 text-center">
           <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 flex items-center justify-center mx-auto mb-4">
             <svg
@@ -798,73 +799,63 @@ export default function SmartGoalsPage() {
         </div>
       )}
 
-      {!loading && !settingsError && settings && statuses.length > 0 && (
-        <>
-          {/* The chart and the timeline share one card — the spec draws the
-              collapsed timeline as the chart's own bottom row, not a separate
-              block, so an event and the line it sits under read as one thing. */}
-          <div ref={chartRef} className="card-elevate rounded-2xl p-4 sm:p-5">
-            {chartedDef && (
-              <GoalProgressChart
-                def={chartedDef}
-                points={chartSeries}
-                target={targets[chartedDef.key] ?? null}
-                daily={granularity === "daily"}
-                hoverKey={hoverKey}
-                onHoverKey={setHoverKey}
-                accent={
-                  settings.goals.find((g) => g.metric === chartedDef.key)?.color ?? "var(--brand)"
-                }
-                bare
-              />
-            )}
+      {view === "targets" && !loading && !settingsError && settings && statuses.length > 0 && (
+        <GoalLedger
+          key={`${activeConnector}:${period}`}
+          health={health}
+          statuses={statuses}
+          metrics={metrics}
+          config={settings.goals}
+          focus={focus}
+          selected={charted}
+          history={history}
+          completed={progress.completed}
+          onSelect={setSelected}
+          onReorder={reorder}
+        />
+      )}
 
-            {/* The same timeline every source uses, so an event reads the same
-                here as it does on the dashboard — one lane, one style. Two
-                instances, not one with a prop the caller forgot: the dashboard
-                itself never renders Timeline without picking a side, because
-                the compact layout (no category icons, no divider) is a
-                different arrangement of the SAME row, not a smaller version of
-                the wide one — squeezed into a phone width, the wide one wraps
-                and the Add Event button drifts off onto its own line. */}
-            <div className="mt-4 pt-4 border-t border-zinc-800">
-              <div className="sm:hidden">
-                <Timeline
-                  dates={days}
-                  timelineOpen={timelineOpen}
-                  customEvents={timelineEvents}
-                  autoSourceLabel={CONNECTORS[activeConnector]?.label}
-                  granularity={granularity === "daily" ? "days" : "months"}
-                  onToggle={() => setTimelineOpen((v) => !v)}
-                  onAddEvent={openAddEvent}
-                  onDeleteEvent={deleteEvent}
-                  onEditEvent={openEditEvent}
-                  isMobile
-                />
-              </div>
-              <div className="hidden sm:block">
-                <Timeline
-                  dates={days}
-                  timelineOpen={timelineOpen}
-                  customEvents={timelineEvents}
-                  autoSourceLabel={CONNECTORS[activeConnector]?.label}
-                  granularity={granularity === "daily" ? "days" : "months"}
-                  onToggle={() => setTimelineOpen((v) => !v)}
-                  onAddEvent={openAddEvent}
-                  onDeleteEvent={deleteEvent}
-                  onEditEvent={openEditEvent}
-                  // Share the chart's plot area, so a date here lands under the
-                  // same date there.
-                  chartAlign={{ left: CHART_INSET.left, right: CHART_INSET.right }}
-                  isMobile={false}
-                />
-              </div>
+      {view === "events" && (
+        <section id="goal-events" className="card-elevate report-block p-4 sm:p-5">
+          <header className="report-section-heading px-0">
+            <div>
+              <h2>Events</h2>
+              <p>See changes and milestones in {formatPeriod(period)}.</p>
             </div>
+          </header>
+          <div className="sm:hidden">
+            <Timeline
+              dates={days}
+              timelineOpen={timelineOpen}
+              customEvents={timelineEvents}
+              autoSourceLabel={CONNECTORS[activeConnector]?.label}
+              granularity={granularity === "daily" ? "days" : "months"}
+              onToggle={() => setTimelineOpen((v) => !v)}
+              onAddEvent={openAddEvent}
+              onDeleteEvent={deleteEvent}
+              onEditEvent={openEditEvent}
+              isMobile
+            />
           </div>
+          <div className="hidden sm:block">
+            <Timeline
+              dates={days}
+              timelineOpen={timelineOpen}
+              customEvents={timelineEvents}
+              autoSourceLabel={CONNECTORS[activeConnector]?.label}
+              granularity={granularity === "daily" ? "days" : "months"}
+              onToggle={() => setTimelineOpen((v) => !v)}
+              onAddEvent={openAddEvent}
+              onDeleteEvent={deleteEvent}
+              onEditEvent={openEditEvent}
+              isMobile={false}
+            />
+          </div>
+        </section>
+      )}
 
-          {/* An active period gets a projection; a finished one gets what it
-              came to. Showing nothing for the finished case read as the
-              forecast being broken. */}
+      {view === "outlook" && !loading && !settingsError && settings && statuses.length > 0 && (
+        <div id="goal-outlook" className="scroll-mt-20">
           <ForecastPanel
             forecasts={forecasts}
             targets={targets}
@@ -888,12 +879,12 @@ export default function SmartGoalsPage() {
             }
             loading={rowsLoading}
           />
-        </>
+        </div>
       )}
 
       {/* Goals exist but none can be evaluated — every enabled goal is on Auto
           with nothing to derive from. */}
-      {!loading && !settingsError && settings && statuses.length === 0 && (
+      {view !== "events" && !loading && !settingsError && settings && statuses.length === 0 && (
         <div className="card-elevate rounded-2xl p-8 text-center">
           <p className="text-[13px] text-zinc-400 mb-3">
             The goals for {formatPeriod(period)} don&apos;t have usable targets yet.

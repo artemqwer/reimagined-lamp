@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 type AccentId = "forge" | "ember" | "iris";
 type Density = "comfort" | "compact";
@@ -42,6 +42,7 @@ const SEG =
 
 // Workspace preferences: accent, density, background — all live via data-attributes.
 export default function PreferencesMenu() {
+  const [open, setOpen] = useState(false);
   const accent = useSyncExternalStore(
     accentStore.subscribe,
     accentStore.get,
@@ -68,15 +69,23 @@ export default function PreferencesMenu() {
   }, [accent, density, bg, theme]);
 
   return (
-    <div className="relative group/prefs shrink-0">
+    <div
+      className="relative shrink-0"
+      onKeyDown={(event) => {
+        if (event.key === "Escape") setOpen(false);
+      }}
+    >
       <button
         aria-label="Workspace preferences"
+        aria-expanded={open}
+        type="button"
+        onClick={() => setOpen((visible) => !visible)}
         className="w-8 h-8 rounded-full border border-zinc-800 flex items-center justify-center text-zinc-500 hover:text-zinc-300 hover:border-zinc-700 transition"
       >
         <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
+          width="16"
+          height="16"
+          viewBox="-1 -1 26 26"
           fill="none"
           stroke="currentColor"
           strokeWidth="2"
@@ -86,8 +95,7 @@ export default function PreferencesMenu() {
         </svg>
       </button>
 
-      {/* Popover — opens on hover via CSS only, no state needed */}
-      <div className="invisible opacity-0 group-hover/prefs:visible group-hover/prefs:opacity-100 hover:visible hover:opacity-100 transition-opacity absolute bottom-full left-0 mb-2 w-[228px] glass rounded-2xl p-3 z-50 shadow-2xl">
+      <div hidden={!open} className="workspace-preferences glass p-3 z-50 shadow-2xl">
         <p className="text-[10px] font-semibold text-zinc-500 uppercase tracking-[0.8px] mb-2">
           Theme
         </p>

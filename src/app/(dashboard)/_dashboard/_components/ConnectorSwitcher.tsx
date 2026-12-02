@@ -1,7 +1,8 @@
 "use client";
 
+import AnchoredPopup from "@/components/AnchoredPopup";
 import React, { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCrossFilter } from "@/lib/store";
 import { createClient } from "@/lib/supabase";
 import {
@@ -41,15 +42,34 @@ export default function ConnectorSwitcher({ compact = false }: { compact?: boole
   const setActiveConnector = useCrossFilter((s) => s.setActiveConnector);
   const [open, setOpen] = useState(false);
   const router = useRouter();
+  const searchParams = useSearchParams();
   const active = CONNECTORS[activeConnector];
   // Only offer the sources the user has connected (same as the sidebar). The
   // active one is always included so the current view is never missing.
   const [connected, setConnected] = useState<ConnectorId[]>([activeConnector]);
   useEffect(() => {
+    if (document.cookie.split(";").some((part) => part.trim() === "mf_demo=1")) {
+      setConnected(
+        ["google_ads", "meta_ads", "ga4", "shopify"].filter((id) => CONNECTOR_IDS.includes(id)),
+      );
+      return;
+    }
+    const viewAsSources = sessionStorage.getItem("mf_view_as_connectors");
+    if (sessionStorage.getItem("mf_view_as") && viewAsSources) {
+      try {
+        const ids = JSON.parse(viewAsSources) as ConnectorId[];
+        if (Array.isArray(ids) && ids.length) {
+          setConnected(ids);
+          return;
+        }
+      } catch {
+        // Fall through to the current user's connected accounts.
+      }
+    }
     createClient()
       .auth.getUser()
       .then(({ data: { user } }) => setConnected(connectedConnectorsFrom(user)));
-  }, []);
+  }, [activeConnector]);
   const options = CONNECTOR_IDS.filter((id) => connected.includes(id) || id === activeConnector);
   // Picking a source here used to set the store and stay put, so the header
   // said one platform while the URL and the page said another. Each dashboard
@@ -57,7 +77,9 @@ export default function ConnectorSwitcher({ compact = false }: { compact?: boole
   const pick = (id: ConnectorId) => {
     setActiveConnector(id);
     setOpen(false);
-    router.push(`/${connectorSlug(id)}`);
+    const report = searchParams.get("report");
+    const reportQuery = report ? `?${new URLSearchParams({ report }).toString()}` : "";
+    router.push(`/${connectorSlug(id)}${reportQuery}`);
   };
   // Nothing to switch between: the chevron would open a menu with one item in
   // it, already ticked.
@@ -68,6 +90,8 @@ export default function ConnectorSwitcher({ compact = false }: { compact?: boole
       <button
         onClick={() => !only && setOpen((v) => !v)}
         aria-disabled={only}
+        aria-expanded={!only && open}
+        aria-label={`Data source: ${active.label}. ${only ? "Only one connected source" : "Choose a data source"}`}
         className={`flex items-center group cursor-pointer text-left rounded-xl hover:bg-zinc-800/60/70 transition -m-1 p-1 pr-2.5 ${
           compact ? "gap-2" : "gap-3"
         }`}
@@ -101,10 +125,32 @@ export default function ConnectorSwitcher({ compact = false }: { compact?: boole
       {open && !only && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div className="absolute left-0 top-full mt-2 w-[260px] glass rounded-2xl shadow-2xl z-50 py-1.5 overflow-hidden">
+          <AnchoredPopup width={260} onClose={() => setOpen(false)} className="py-1">
             <p className="px-3 pt-1.5 pb-1 text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
               Data source
             </p>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                router.push(`/${connectorSlug(activeConnector)}`);
+              }}
+              className="w-full mx-1 px-2.5 py-2 flex items-center gap-2.5 rounded-xl text-left hover:bg-zinc-800/60 transition"
+            >
+              <span
+                className="grid size-[30px] shrink-0 place-items-center rounded-xl border border-white/10 bg-white/[0.04] text-zinc-300"
+                aria-hidden="true"
+              >
+                ▦
+              </span>
+              <span className="flex-1">
+                <span className="block text-[12px] font-medium text-zinc-200">
+                  All sources overview
+                </span>
+                <span className="block text-[10px] text-zinc-500">Compare channels together</span>
+              </span>
+            </button>
+            <div className="mx-3 my-1 border-t border-white/10" />
             {options.map((id) => {
               const c = CONNECTORS[id];
               const isActive = id === activeConnector;
@@ -136,7 +182,7 @@ export default function ConnectorSwitcher({ compact = false }: { compact?: boole
                 </button>
               );
             })}
-          </div>
+          </AnchoredPopup>
         </>
       )}
     </div>

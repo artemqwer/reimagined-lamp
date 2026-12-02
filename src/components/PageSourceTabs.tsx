@@ -1,5 +1,6 @@
 "use client";
 
+import WorkspaceHeading from "@/components/WorkspaceHeading";
 import React, { useEffect, useState } from "react";
 import { useCrossFilter } from "@/lib/store";
 import { createClient } from "@/lib/supabase";
@@ -27,11 +28,13 @@ import ConnectorBrandIcon from "@/components/ConnectorBrandIcon";
  */
 export default function PageSourceTabs({
   title,
+  description,
   feature,
   actions,
   children,
 }: {
   title: string;
+  description?: string;
   feature: "smartGoals" | "optimizer";
   /** The page's own controls — its period picker, its primary action. They sit
    *  on the title line, outside the card. */
@@ -79,60 +82,46 @@ export default function PageSourceTabs({
 
   return (
     <>
-      {/* The section's name and its controls sit on the page itself, above the
-          card — the card is the section's content, and wrapping the title in
-          one made the header read as a separate panel from what follows. */}
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 mb-3 px-1 empty:mb-0">
-        {/* Compact masthead: overline + tight title — pages open straight
-            into content instead of a display header. */}
-        <div className="hidden sm:block">
-          <p className="text-[10.5px] font-bold text-[var(--brand-fg)] uppercase tracking-[0.14em] mb-0.5">
-            MetricForge · Analytics
-          </p>
-          <h1 className="text-[18px] sm:text-[20px] font-bold text-zinc-100 leading-tight">
-            {title}
-          </h1>
+      <WorkspaceHeading title={title} description={description} actions={actions} />
+      {(children || tabs.length !== 1) && (
+        <div className="min-w-0 mb-4">
+          {tabs.length === 0 ? (
+            <p className="card-elevate text-[13px] text-zinc-400 p-4">
+              No connected platform has {title} switched on. An admin can enable it under Data
+              source configuration.
+            </p>
+          ) : (
+            tabs.length > 1 && (
+              // One platform and there is nothing to choose between — the tab row
+              // would be a control that does nothing.
+              //
+              // Scrolls sideways only. overflow-y-hidden matters: with overflow-x
+              // set to auto, CSS computes overflow-y to auto as well, which let the
+              // strip be dragged VERTICALLY a few pixels on a phone — the bug.
+              <div className="inline-flex gap-1 bg-zinc-800/50 rounded-xl p-1 mb-4 max-w-full overflow-x-auto overflow-y-hidden scrollbar-none">
+                {tabs.map((id) => {
+                  const on = id === activeConnector;
+                  return (
+                    <button
+                      key={id}
+                      onClick={() => setActiveConnector(id)}
+                      className={`flex items-center gap-2 text-[13.5px] font-medium px-3.5 py-2 whitespace-nowrap rounded-xl transition ${
+                        on
+                          ? "bg-zinc-900 text-[var(--brand-fg)] shadow-sm"
+                          : "text-zinc-500 hover:text-zinc-400"
+                      }`}
+                    >
+                      <ConnectorBrandIcon id={id} size={15} />
+                      {CONNECTORS[id]?.label ?? id}
+                    </button>
+                  );
+                })}
+              </div>
+            )
+          )}
+          {children}
         </div>
-        {actions && <div className="flex items-center gap-2 flex-wrap">{actions}</div>}
-      </div>
-
-      <div className="card-elevate rounded-2xl px-4 sm:px-5 pt-1 pb-4 sm:pb-5 mb-4">
-        {tabs.length === 0 ? (
-          <p className="text-[13px] text-zinc-400 py-3">
-            No connected platform has {title} switched on. An admin can enable it under Data source
-            configuration.
-          </p>
-        ) : (
-          tabs.length > 1 && (
-            // One platform and there is nothing to choose between — the tab row
-            // would be a control that does nothing.
-            //
-            // Scrolls sideways only. overflow-y-hidden matters: with overflow-x
-            // set to auto, CSS computes overflow-y to auto as well, which let the
-            // strip be dragged VERTICALLY a few pixels on a phone — the bug.
-            <div className="inline-flex gap-1 bg-zinc-800/50 rounded-xl p-1 mb-4 max-w-full overflow-x-auto overflow-y-hidden scrollbar-none">
-              {tabs.map((id) => {
-                const on = id === activeConnector;
-                return (
-                  <button
-                    key={id}
-                    onClick={() => setActiveConnector(id)}
-                    className={`flex items-center gap-2 text-[13.5px] font-medium px-3.5 py-2 whitespace-nowrap rounded-xl transition ${
-                      on
-                        ? "bg-zinc-900 text-[var(--brand-fg)] shadow-sm"
-                        : "text-zinc-500 hover:text-zinc-400"
-                    }`}
-                  >
-                    <ConnectorBrandIcon id={id} size={15} />
-                    {CONNECTORS[id]?.label ?? id}
-                  </button>
-                );
-              })}
-            </div>
-          )
-        )}
-        {children}
-      </div>
+      )}
     </>
   );
 }

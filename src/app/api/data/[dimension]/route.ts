@@ -1,6 +1,8 @@
 import { isPlatformAdmin, windsorApiKeyOf } from "@/lib/authz";
 import { NextRequest, NextResponse } from "next/server";
 import { createServerClient } from "@supabase/ssr";
+import { mockWindsorRows } from "@/lib/mockWindsorData";
+import { checkConnector, checkDateRange } from "@/lib/requestGuards";
 import { cookies } from "next/headers";
 import { fetchFromWindsor, WindsorGroupBy } from "@/app/api/windsor/route";
 import { matchMetric, readMetric, METRIC_KEYS, type MetricOp } from "@/lib/metricFilter";
@@ -166,16 +168,13 @@ export async function GET(
   await ensureCustomConnectorsLoaded();
   const { dimension } = await params;
   const { searchParams } = new URL(request.url);
-  const dateFrom = searchParams.get("date_from");
-  const dateTo = searchParams.get("date_to");
+  const range = checkDateRange(searchParams.get("date_from"), searchParams.get("date_to"));
+  if (!range.ok) return NextResponse.json({ error: range.error }, { status: 400 });
+  const { from: dateFrom, to: dateTo } = range;
 
-  if (!dateFrom || !dateTo) {
-    return NextResponse.json({ error: "Missing date_from or date_to" }, { status: 400 });
-  }
-
-  // Which connector's schema to use. Google Ads keeps the built-in VALID_DIMENSIONS;
-  // other connectors validate against their manifest dimensions instead.
   const connector = searchParams.get("connector") ?? DEFAULT_CONNECTOR;
+  const known = checkConnector(connector);
+  if (!known.ok) return NextResponse.json({ error: known.error }, { status: 400 });
   const dimensionOk =
     connector === DEFAULT_CONNECTOR
       ? VALID_DIMENSIONS.includes(dimension as WindsorGroupBy)
@@ -230,88 +229,88 @@ export async function GET(
   const filterExclude = searchParams.getAll("filter_exclude");
 
   const cookieStore = await cookies();
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        getAll() {
-          return cookieStore.getAll();
-        },
-        // See the note in lib/supabase-route: without setAll a refreshed token
-        // is discarded and the session dies on the next burst of requests.
-        setAll(list) {
-          try {
-            for (const { name, value, options } of list) cookieStore.set(name, value, options);
-          } catch {
-            /* not a route handler — nothing to persist to */
-          }
+  const demo = cookieStore.get("mf_demo")?.value === "1";
+  let windsorKey: string | undefined;
+  let accountId: string | undefined;
+  if (!demo) {
+    const supabase = createServerClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+      {
+        cookies: {
+          getAll() {
+            return cookieStore.getAll();
+          },
+          // See the note in lib/supabase-route: without setAll a refreshed token
+          // is discarded and the session dies on the next burst of requests.
+          setAll(list) {
+            try {
+              for (const { name, value, options } of list) cookieStore.set(name, value, options);
+            } catch {
+              /* not a route handler — nothing to persist to */
+            }
+          },
         },
       },
-    },
-  );
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-
-  let targetUserId = user.id;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let targetMeta: any = user.user_metadata;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let targetAppMeta: any = user.app_metadata;
-  let windsorKey: string | undefined = windsorApiKeyOf(user);
-
-  const viewAs = searchParams.get("view_as");
-  if (viewAs && viewAs !== user.id && process.env.SUPABASE_SERVICE_ROLE_KEY) {
-    const { createClient } = await import("@supabase/supabase-js");
-    const admin = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.SUPABASE_SERVICE_ROLE_KEY!,
-      { auth: { autoRefreshToken: false, persistSession: false } },
     );
     const {
-      data: { user: target },
-    } = await admin.auth.admin.getUserById(viewAs);
-    if (target) {
-      const targetTeamId = target.user_metadata?.team_id as string | undefined;
-      // Authorize view_as ONLY on values the caller cannot forge. isPlatformAdmin
-      // reads app_metadata; `targetTeamId === user.id` means the TARGET joined the
-      // caller's team (the target set that, not the caller). The removed
-      // `myTeamId === viewAs` / `myTeamId === targetTeamId` clauses trusted the
-      // CALLER's own user_metadata.team_id — which any signed-in user can rewrite
-      // via updateUser to a victim's id and read their data. Restore only once
-      // team_id is server-set in app_metadata like is_admin.
-      const authorized = isPlatformAdmin(user) || targetTeamId === user.id;
-      if (authorized) {
-        targetUserId = viewAs;
-        targetMeta = target.user_metadata;
-        targetAppMeta = target.app_metadata;
-        windsorKey = windsorApiKeyOf(target);
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let targetAppMeta: any = user.app_metadata;
+    windsorKey = windsorApiKeyOf(user);
+
+    const viewAs = searchParams.get("view_as");
+    if (viewAs && viewAs !== user.id && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      const { createClient } = await import("@supabase/supabase-js");
+      const admin = createClient(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        { auth: { autoRefreshToken: false, persistSession: false } },
+      );
+      const {
+        data: { user: target },
+      } = await admin.auth.admin.getUserById(viewAs);
+      if (target) {
+        const targetTeamId = target.user_metadata?.team_id as string | undefined;
+        // Authorize view_as ONLY on values the caller cannot forge. isPlatformAdmin
+        // reads app_metadata; `targetTeamId === user.id` means the TARGET joined the
+        // caller's team (the target set that, not the caller). The removed
+        // `myTeamId === viewAs` / `myTeamId === targetTeamId` clauses trusted the
+        // CALLER's own user_metadata.team_id — which any signed-in user can rewrite
+        // via updateUser to a victim's id and read their data. Restore only once
+        // team_id is server-set in app_metadata like is_admin.
+        const authorized = isPlatformAdmin(user) || targetTeamId === user.id;
+        if (authorized) {
+          targetAppMeta = target.app_metadata;
+          windsorKey = windsorApiKeyOf(target);
+        }
       }
     }
-  }
 
-  // Account scope comes ONLY from app_metadata (server-validated, not user-editable),
-  // resolved PER SOURCE: each connector's co-user binding lives under
-  // windsor_accounts[<ds>]; google_ads also honours the legacy windsor_account_id.
-  // The shared env key is ONLY used together with the user's own account scope.
-  const ds = getConnector(connector).windsorSource;
-  const boundAccounts = (targetAppMeta?.windsor_accounts ?? {}) as Record<
-    string,
-    { account_id?: string }
-  >;
-  const accountId =
-    boundAccounts[ds]?.account_id ||
-    (connector === DEFAULT_CONNECTOR
-      ? (targetAppMeta?.windsor_account_id as string | undefined)
-      : undefined) ||
-    undefined;
-  if (!windsorKey && accountId) windsorKey = process.env.WINDSOR_API_KEY;
+    // Account scope comes ONLY from app_metadata (server-validated, not user-editable),
+    // resolved PER SOURCE: each connector's co-user binding lives under
+    // windsor_accounts[<ds>]; google_ads also honours the legacy windsor_account_id.
+    // The shared env key is ONLY used together with the user's own account scope.
+    const ds = getConnector(connector).windsorSource;
+    const boundAccounts = (targetAppMeta?.windsor_accounts ?? {}) as Record<
+      string,
+      { account_id?: string }
+    >;
+    accountId =
+      boundAccounts[ds]?.account_id ||
+      (connector === DEFAULT_CONNECTOR
+        ? (targetAppMeta?.windsor_account_id as string | undefined)
+        : undefined) ||
+      undefined;
+    if (!windsorKey && accountId) windsorKey = process.env.WINDSOR_API_KEY;
 
-  // Windsor is the only source, so a key is always required.
-  if (!windsorKey) {
-    return NextResponse.json({ error: "No data source configured" }, { status: 503 });
+    // Windsor is the only source, so a key is always required.
+    if (!windsorKey) {
+      return NextResponse.json({ error: "No data source configured" }, { status: 503 });
+    }
   }
 
   const filterCampaigns = searchParams.getAll("filter_campaign");
@@ -319,14 +318,16 @@ export async function GET(
   const filterKeywords = searchParams.getAll("filter_keyword");
 
   try {
-    const rawAll = await fetchFromWindsor(
-      windsorKey,
-      dateFrom,
-      dateTo,
-      dimension as WindsorGroupBy,
-      accountId,
-      connector,
-    );
+    const rawAll = demo
+      ? mockWindsorRows(dimension === "date" ? dimension : `date,${dimension}`, dateFrom, dateTo)
+      : await fetchFromWindsor(
+          windsorKey!,
+          dateFrom,
+          dateTo,
+          dimension as WindsorGroupBy,
+          accountId,
+          connector,
+        );
     let raw = rawAll;
     // `filter_campaign` scopes a breakdown to the primary table's selection.
     // It used to compare against `r.campaign`, which only exists on Google Ads
@@ -524,7 +525,7 @@ export async function GET(
     });
     const data = allRows.slice((page - 1) * limit, page * limit);
 
-    return NextResponse.json({ data, total, totals, heat, source: "windsor" });
+    return NextResponse.json({ data, total, totals, heat, source: demo ? "demo" : "windsor" });
   } catch (err) {
     console.error("API Error on dimension " + dimension + ":", err);
     const msg = err instanceof Error ? err.message : "Error";

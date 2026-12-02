@@ -252,7 +252,7 @@ export default function AdminUserDetailPage() {
   ];
 
   return (
-    <div className="p-4 sm:p-6 flex flex-col gap-6 text-zinc-100">
+    <div className="workspace-page flex flex-col gap-6">
       {/* ── Header bar ── */}
       <div className="bg-zinc-900 border border-[#3F3F46] rounded-xl p-6">
         <div className="flex items-center justify-between gap-3 flex-wrap">

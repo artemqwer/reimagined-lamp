@@ -1,5 +1,6 @@
 "use client";
 
+import AnchoredPopup from "@/components/AnchoredPopup";
 import React, { useState, useMemo, useEffect } from "react";
 import { PieChart, Pie, Cell, ResponsiveContainer } from "recharts";
 import { SEG_COLORS, fmtChartNum, fmtChartMoney } from "../_data/constants";
@@ -199,7 +200,7 @@ export default function SegmentDonut({
           {metricOpen && (
             <>
               <div className="fixed inset-0 z-40" onClick={() => setMetricOpen(false)} />
-              <div className="absolute left-0 top-full mt-1.5 w-[140px] glass rounded-xl shadow-lg z-50 py-1 overflow-hidden animate-in fade-in zoom-in-95 duration-150 origin-top">
+              <AnchoredPopup width={140} onClose={() => setMetricOpen(false)} className="py-1">
                 {metricOptions.map((m) => (
                   <button
                     key={m.key}
@@ -224,7 +225,7 @@ export default function SegmentDonut({
                     )}
                   </button>
                 ))}
-              </div>
+              </AnchoredPopup>
             </>
           )}
         </div>
@@ -254,7 +255,7 @@ export default function SegmentDonut({
           {segByOpen && (
             <>
               <div className="fixed inset-0 z-40" onClick={() => setSegByOpen(false)} />
-              <div className="absolute left-0 top-full mt-1.5 w-[150px] glass rounded-xl shadow-lg z-50 py-1 overflow-hidden animate-in fade-in zoom-in-95 duration-150 origin-top">
+              <AnchoredPopup width={150} onClose={() => setSegByOpen(false)} className="py-1">
                 {segByOptions.map((s) => (
                   <button
                     key={s}
@@ -279,7 +280,7 @@ export default function SegmentDonut({
                     )}
                   </button>
                 ))}
-              </div>
+              </AnchoredPopup>
             </>
           )}
         </div>

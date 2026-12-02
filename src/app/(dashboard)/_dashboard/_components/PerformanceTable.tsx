@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
+import { popupPosition } from "@/components/popupPosition";
 import { createPortal } from "react-dom";
 import { SortIcon } from "./ChartPrimitives";
 import { fmtNum, fmtK, fmtPct, fmtCurrency, heatmapBg } from "../_data/constants";
@@ -293,35 +294,18 @@ export default function PerformanceTable({
     if (!dimDropdownOpen && !filterOpen) return;
     // Clamp both axes so the dropdown never leaves the viewport, and flip above the
     // trigger when there's more room there; maxHeight lets the body scroll if tall.
-    const computePos = (r: DOMRect, width: number, estHeight: number, left: number) => {
-      const m = 8;
-      const spaceBelow = window.innerHeight - r.bottom - m;
-      const spaceAbove = r.top - m;
-      let top: number;
-      let maxHeight: number;
-      if (spaceBelow >= estHeight || spaceBelow >= spaceAbove) {
-        top = r.bottom + 6;
-        maxHeight = spaceBelow - 6;
-      } else {
-        maxHeight = spaceAbove - 6;
-        top = Math.max(m, r.top - 6 - Math.min(estHeight, maxHeight));
-      }
-      return { top, left, maxHeight: Math.max(180, maxHeight) };
-    };
     let rafId = 0;
     const loop = () => {
       if (dimDropdownOpen && dimBtnRef.current) {
         const r = dimBtnRef.current.getBoundingClientRect();
-        const left = Math.max(8, Math.min(r.left, window.innerWidth - 296));
-        const np = computePos(r, 280, 400, left);
+        const np = popupPosition(r, 280, 400);
         setDimDropdownPos((p) =>
           p.top === np.top && p.left === np.left && p.maxHeight === np.maxHeight ? p : np,
         );
       }
       if (filterOpen && filterBtnRef.current) {
         const r = filterBtnRef.current.getBoundingClientRect();
-        const left = Math.max(8, Math.min(r.right - 288, window.innerWidth - 296));
-        const np = computePos(r, 288, 360, left);
+        const np = popupPosition(r, 288, 360, "end");
         setFilterDropdownPos((p) =>
           p.top === np.top && p.left === np.left && p.maxHeight === np.maxHeight ? p : np,
         );
@@ -1161,12 +1145,7 @@ export default function PerformanceTable({
               onClick={() => {
                 if (!dimDropdownOpen && dimBtnRef.current) {
                   const r = dimBtnRef.current.getBoundingClientRect();
-                  const left = Math.max(8, Math.min(r.left, window.innerWidth - 296));
-                  setDimDropdownPos({
-                    top: r.bottom + 6,
-                    left,
-                    maxHeight: Math.max(180, window.innerHeight - r.bottom - 14),
-                  });
+                  setDimDropdownPos(popupPosition(r, 280, 400));
                 }
                 setDimDropdownOpen((v) => !v);
               }}
@@ -1221,7 +1200,7 @@ export default function PerformanceTable({
                 <>
                   <div
                     ref={dimDropdownRef}
-                    className="fixed w-70 glass rounded-xl shadow-xl z-130 flex flex-col animate-in fade-in zoom-in-95 duration-150 origin-top-left"
+                    className="workspace-viewport-popup fixed w-70 glass rounded-xl shadow-xl z-130 flex flex-col animate-in fade-in zoom-in-95 duration-150 origin-top-left"
                     style={{
                       top: dimDropdownPos.top,
                       left: dimDropdownPos.left,
@@ -1472,12 +1451,7 @@ export default function PerformanceTable({
               onClick={() => {
                 if (!filterOpen && filterBtnRef.current) {
                   const r = filterBtnRef.current.getBoundingClientRect();
-                  const left = Math.max(8, Math.min(r.right - 288, window.innerWidth - 296));
-                  setFilterDropdownPos({
-                    top: r.bottom + 6,
-                    left,
-                    maxHeight: Math.max(180, window.innerHeight - r.bottom - 14),
-                  });
+                  setFilterDropdownPos(popupPosition(r, 288, 360, "end"));
                 }
                 setFilterOpen((v) => !v);
               }}
@@ -1510,7 +1484,7 @@ export default function PerformanceTable({
                 <>
                   <div
                     ref={filterDropdownRef}
-                    className="fixed w-72 glass rounded-xl shadow-lg z-130 p-3 space-y-3 overflow-y-auto animate-in fade-in zoom-in-95 duration-150 origin-top-right"
+                    className="workspace-viewport-popup fixed w-72 glass rounded-xl shadow-lg z-130 p-3 space-y-3 overflow-y-auto animate-in fade-in zoom-in-95 duration-150 origin-top-right"
                     style={{
                       top: filterDropdownPos.top,
                       left: filterDropdownPos.left,
@@ -1822,7 +1796,7 @@ export default function PerformanceTable({
                         }}
                         className={`border-t border-zinc-800 cursor-pointer group transition-colors duration-150 ${
                           isSelected
-                            ? "bg-[var(--brand)]/10 [&_td]:font-bold"
+                            ? "workspace-table-row-selected"
                             : anySelected
                               ? "opacity-50 hover:opacity-80"
                               : "hover:bg-[var(--brand)]/10"

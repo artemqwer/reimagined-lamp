@@ -1,3 +1,4 @@
+import { MAX_RANGE_DAYS } from "@/lib/requestGuards";
 import type { WindsorRow } from "@/app/api/windsor/route";
 
 // Demo dataset for the dashboard, served by /api/windsor when the `mf_demo`
@@ -35,14 +36,19 @@ function eachDay(from: string, to: string): string[] {
   const out: string[] = [];
   const d = new Date(from + "T00:00:00Z");
   const end = new Date(to + "T00:00:00Z");
-  for (let i = 0; d <= end && i < 400; i++) {
+  for (let i = 0; d <= end && i < MAX_RANGE_DAYS; i++) {
     out.push(d.toISOString().slice(0, 10));
     d.setUTCDate(d.getUTCDate() + 1);
   }
   return out;
 }
 
-export function mockWindsorRows(groupBy: string, from: string, to: string): WindsorRow[] {
+export function mockWindsorRows(
+  groupBy: string,
+  from: string,
+  to: string,
+  connector = "google_ads",
+): WindsorRow[] {
   const parts = String(groupBy)
     .split(",")
     .map((p) => p.trim())
@@ -50,21 +56,39 @@ export function mockWindsorRows(groupBy: string, from: string, to: string): Wind
   const hasDate = parts.includes("date");
   const dimKey = parts.find((p) => p !== "date");
   const values: (string | null)[] = dimKey ? (DIM_VALUES[dimKey] ?? GENERIC) : [null];
-  const dates: (string | null)[] = hasDate ? eachDay(from, to) : [null];
+  const dates = eachDay(from, to);
 
   const rows: WindsorRow[] = [];
   values.forEach((val, vi) => {
     const weight = 1 - vi * (0.55 / Math.max(1, values.length)); // top segments get more
     dates.forEach((day) => {
-      const seed = `${val ?? "all"}|${day ?? "total"}`;
+      // Every demo connector has its own stable signal, so the cross-source
+      // overview reads like a real portfolio rather than four copies of one feed.
+      const seed = `${connector}|${val ?? "all"}|${day}`;
       const r = h(seed);
       const r2 = h(seed + "~");
-      const impressions = Math.round((4000 + r * 14000) * weight);
-      const clicks = Math.round(impressions * (0.02 + r2 * 0.05));
-      const spend = Math.round(clicks * (0.4 + r * 1.6) * 100) / 100;
-      const conversions = Math.round(clicks * (0.03 + r2 * 0.06));
-      const conversion_value = Math.round(conversions * (25 + r * 90) * 100) / 100;
-      const dim = (val ?? day ?? "Total") as string;
+      const sourceScale =
+        connector === "shopify"
+          ? 0.42
+          : connector === "ga4"
+            ? 1.5
+            : connector === "meta_ads"
+              ? 0.78
+              : 1;
+      const impressions = Math.round((4000 + r * 14000) * weight * sourceScale);
+      const clicks = Math.round(
+        impressions * (connector === "ga4" ? 0.14 + r2 * 0.18 : 0.02 + r2 * 0.05),
+      );
+      const spend = ["google_ads", "meta_ads"].includes(connector)
+        ? Math.round(clicks * (0.4 + r * 1.6) * 100) / 100
+        : 0;
+      const conversions = Math.round(
+        clicks * (connector === "shopify" ? 0.07 + r2 * 0.08 : 0.03 + r2 * 0.06),
+      );
+      const conversion_value =
+        Math.round(conversions * (connector === "shopify" ? 64 + r * 140 : 25 + r * 90) * 100) /
+        100;
+      const dim = val ?? (hasDate ? day : "Total");
       rows.push({
         date: day,
         campaign: parts.includes("campaign") ? (val ?? "All campaigns") : null,
@@ -83,5 +107,20 @@ export function mockWindsorRows(groupBy: string, from: string, to: string): Wind
       });
     });
   });
-  return rows;
+  if (hasDate) return rows;
+  const totals = new Map<string, WindsorRow>();
+  for (const row of rows) {
+    const key = row.pivot;
+    const total = totals.get(key);
+    if (!total) {
+      totals.set(key, { ...row, date: null });
+      continue;
+    }
+    total.clicks += row.clicks;
+    total.impressions += row.impressions;
+    total.spend += row.spend;
+    total.conversions += row.conversions;
+    total.conversion_value += row.conversion_value;
+  }
+  return [...totals.values()];
 }

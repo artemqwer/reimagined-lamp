@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import type { Session } from "@/lib/auth";
 import { createClient } from "@/lib/supabase";
 import { useCrossFilter } from "@/lib/store";
@@ -15,7 +15,6 @@ import {
 } from "@/lib/connectors";
 import ConnectorBrandIcon from "@/components/ConnectorBrandIcon";
 import PreferencesMenu from "@/components/PreferencesMenu";
-import { logoutUser } from "@/lib/auth";
 
 // Icons — lucide-style 15px strokes
 const I = {
@@ -41,15 +40,17 @@ export default function AppSidebar({
   session,
   onLogout,
   mobileOpen,
+  onMobileOpen,
   onMobileClose,
 }: {
   session?: Session | null;
   onLogout?: () => void;
   mobileOpen?: boolean;
+  onMobileOpen?: () => void;
   onMobileClose?: () => void;
 }) {
   const pathname = usePathname();
-  const router = useRouter();
+  const report = useSearchParams().get("report");
   const setActiveConnector = useCrossFilter((s) => s.setActiveConnector);
   const connectorConfigs = useCrossFilter((s) => s.connectorConfigs);
   const connectorsVersion = useCrossFilter((s) => s.connectorsVersion);
@@ -86,34 +87,45 @@ export default function AppSidebar({
     connectorHasFeature("optimizer", connectorConfigs[id]),
   );
 
+  const currentPlatform = platforms.find((id) => pathname === `/${connectorSlug(id)}`);
+  const reportPlatform = currentPlatform ?? platforms[0];
+  const reportPath = reportPlatform ? `/${connectorSlug(reportPlatform)}` : "";
   const nav = [
-    ...(platforms.length
+    ...(showOptimizer ? [{ label: "AI decisions", href: "/ai-optimizer", icon: "wand" }] : []),
+    ...(reportPlatform
       ? [
           {
             label: "Overview",
-            href: `/${connectorSlug(platforms[0])}`,
+            href: reportPath,
             icon: "grid",
-            brand: platforms[0] as ConnectorId | undefined,
+            brand: reportPlatform,
+            report: null,
+          },
+          {
+            label: "Analytics",
+            href: `${reportPath}?report=analytics`,
+            icon: "chart",
+            report: "analytics",
+          },
+          {
+            label: "Audience",
+            href: `${reportPath}?report=audience`,
+            icon: "users",
+            report: "audience",
           },
         ]
       : []),
-    ...(showSmartGoals ? [{ label: "Watchtower", href: "/smart-goals", icon: "chart" }] : []),
-    ...(showOptimizer ? [{ label: "Forge AI", href: "/ai-optimizer", icon: "wand" }] : []),
-  ].filter(Boolean) as { label: string; href: string; icon: string; brand?: ConnectorId }[];
+    ...(showSmartGoals ? [{ label: "Goals & signals", href: "/smart-goals", icon: "chart" }] : []),
+  ] as { label: string; href: string; icon: string; brand?: ConnectorId; report?: string | null }[];
 
-  const itemCls = (active: boolean) =>
-    `flex items-center gap-2.5 rounded-lg px-3 h-9 text-[13px] font-medium transition ${
-      active
-        ? "bg-white/[0.06] text-zinc-100"
-        : "text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.04]"
-    }`;
+  const itemCls = (active: boolean) => `workspace-nav-item ${active ? "is-active" : ""}`;
 
-  const sideLabel = "px-3 mb-2 text-[9.5px] font-bold tracking-[1.15px] text-zinc-600 uppercase";
+  const sideLabel = "workspace-side-label";
 
   const content = (
-    <aside className="flex flex-col h-full w-[250px] shrink-0 px-3 py-4 overflow-y-auto scrollbar-none border-r border-white/[0.05]">
+    <aside className="workspace-sidebar scrollbar-none">
       {/* Brand */}
-      <Link href="/" className="flex items-center gap-2 px-2 mb-5" onClick={onMobileClose}>
+      <Link href="/" className="workspace-brand" onClick={onMobileClose}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src="/metricforge-logo.png"
@@ -122,17 +134,24 @@ export default function AppSidebar({
           height={30}
           className="object-contain"
         />
-        <span
-          className="text-[13px] font-black text-[var(--brand-fg)]"
-          style={{ letterSpacing: "0.1em" }}
-        >
-          METRICFORGE
-        </span>
+        <span className="workspace-wordmark">MetricForge</span>
       </Link>
 
+      <button
+        type="button"
+        className="workspace-rail-toggle"
+        aria-label="Open navigation"
+        aria-expanded={mobileOpen}
+        aria-controls="workspace-mobile-nav"
+        onClick={onMobileOpen}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/metricforge-logo.png" alt="" width={30} height={30} />
+      </button>
+
       {/* Workspace switch */}
-      <div className="flex items-center gap-2.5 rounded-xl border border-white/[0.06] bg-white/[0.03] px-3 py-2.5 mb-6">
-        <div className="w-8 h-8 rounded-lg bg-[var(--brand)]/15 text-[var(--brand-fg)] grid place-items-center text-[13px] font-bold shrink-0">
+      <div className="workspace-switch">
+        <div className="workspace-switch-avatar">
           {(session?.name ?? "W").slice(0, 1).toUpperCase()}
         </div>
         <div className="min-w-0 flex-1">
@@ -145,9 +164,15 @@ export default function AppSidebar({
 
       {/* Workspace nav */}
       <p className={sideLabel}>Workspace</p>
-      <nav className="space-y-0.5 mb-6">
+      <nav className="workspace-nav" aria-label="Main navigation">
         {nav.map((item) => {
-          const active = pathname === item.href;
+          const active =
+            item.report === undefined
+              ? pathname === item.href
+              : pathname === reportPath &&
+                (item.report === null
+                  ? report !== "analytics" && report !== "audience"
+                  : report === item.report);
           return (
             <Link
               key={item.href}
@@ -157,10 +182,22 @@ export default function AppSidebar({
                 onMobileClose?.();
               }}
               className={itemCls(active)}
+              aria-current={active ? "page" : undefined}
+              aria-label={item.label}
+              title={item.label}
             >
               <span className="shrink-0 opacity-90">
-                {item.brand ? (
-                  <ConnectorIcon id={item.brand} />
+                {item.icon === "grid" ? (
+                  <svg {...I}>
+                    <rect x="3" y="3" width="18" height="18" rx="2" />
+                    <path d="M3 10h18m-11 0v11" />
+                  </svg>
+                ) : item.icon === "users" ? (
+                  <svg {...I}>
+                    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-4" />
+                    <circle cx="9" cy="7" r="4" />
+                    <path d="M16 3.1a4 4 0 0 1 0 7.8" />
+                  </svg>
                 ) : item.icon === "chart" ? (
                   <svg {...I}>
                     <path d="M3 3v18h18" />
@@ -173,10 +210,7 @@ export default function AppSidebar({
                   </svg>
                 )}
               </span>
-              {item.label}
-              {item.label === "Watchtower" && (
-                <span className="ml-auto text-[10px] text-zinc-600">3</span>
-              )}
+              <span className="workspace-nav-label">{item.label}</span>
             </Link>
           );
         })}
@@ -186,7 +220,7 @@ export default function AppSidebar({
       {platforms.length > 0 && (
         <>
           <p className={sideLabel}>Connected sources</p>
-          <div className="space-y-0.5 mb-4">
+          <div className="workspace-source-list space-y-0.5 mb-4">
             {platforms.map((id) => {
               const href = `/${connectorSlug(id)}`;
               const active = pathname === href;
@@ -210,7 +244,7 @@ export default function AppSidebar({
           <Link
             href="/data-sources"
             onClick={onMobileClose}
-            className="flex items-center gap-2.5 rounded-lg px-3 h-9 text-[13px] text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.04] transition mb-6"
+            className="workspace-nav-item workspace-source-link mb-6"
           >
             <svg {...I}>
               <path d="M12 5v14M5 12h14" />
@@ -220,23 +254,23 @@ export default function AppSidebar({
         </>
       )}
 
-      {/* Weekly brief plan card */}
-      <div className="rounded-xl border border-white/[0.06] bg-white/[0.03] p-3.5 mb-4">
-        <div className="w-7 h-7 rounded-lg bg-[var(--brand)]/15 text-[var(--brand-fg)] grid place-items-center mb-2">
+      {/* A real entry point to the AI workflow, not a scheduled-digest promise. */}
+      <div className="workspace-brief workspace-ai-brief">
+        <div className="w-7 h-7 rounded-lg bg-violet-500/15 text-violet-300 grid place-items-center mb-2">
           <svg {...I}>
             <path d="M12 1.5C12.5 7.5 16.5 11.5 22.5 12C16.5 12.5 12.5 16.5 12 22.5C11.5 16.5 7.5 12.5 1.5 12C7.5 11.5 11.5 7.5 12 1.5Z" />
           </svg>
         </div>
-        <p className="text-[12.5px] font-semibold text-zinc-100">Your weekly brief</p>
+        <p className="text-[12.5px] font-semibold text-zinc-100">AI decision layer</p>
         <p className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
-          Your next insight lands Monday morning.
+          Detect wasted spend, find growth opportunities and choose your next move.
         </p>
         <Link
-          href="/smart-goals"
+          href="/ai-optimizer"
           onClick={onMobileClose}
-          className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-zinc-300 mt-2.5 hover:text-zinc-100 transition"
+          className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-violet-300 mt-2.5 hover:text-violet-200 transition"
         >
-          Manage brief
+          Open AI decisions
           <svg
             width="12"
             height="12"
@@ -252,40 +286,36 @@ export default function AppSidebar({
       </div>
 
       {/* Bottom */}
-      <div className="mt-auto pt-3 border-t border-white/[0.05]">
+      <div className="workspace-sidebar-footer">
         <Link
           href="/profile"
           onClick={onMobileClose}
-          className={`flex items-center gap-2.5 rounded-lg px-3 h-9 text-[13px] font-medium transition mb-1 ${
-            pathname === "/profile"
-              ? "bg-white/[0.06] text-zinc-100"
-              : "text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.04]"
-          }`}
+          className={itemCls(pathname === "/profile")}
+          aria-label="Settings"
+          title="Settings"
         >
-          <svg {...I}>
+          <svg {...I} viewBox="-1 -1 26 26" className="shrink-0 overflow-visible">
             <circle cx="12" cy="12" r="3" />
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
           </svg>
-          Settings
+          <span className="workspace-nav-label">Settings</span>
         </Link>
         {session?.isAdmin && (
           <Link
             href="/admin"
             onClick={onMobileClose}
-            className={`flex items-center gap-2.5 rounded-lg px-3 h-9 text-[13px] font-medium transition mb-1 ${
-              pathname === "/admin"
-                ? "bg-white/[0.06] text-zinc-100"
-                : "text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.04]"
-            }`}
+            className={itemCls(pathname === "/admin")}
+            aria-label="Control Room"
+            title="Control Room"
           >
             <svg {...I}>
               <rect x="3" y="3" width="18" height="18" rx="2" />
               <path d="M3 9h18M9 21V9" />
             </svg>
-            Control Room
+            <span className="workspace-nav-label">Control Room</span>
           </Link>
         )}
-        <div className="flex items-center gap-2.5 px-2 py-2">
+        <div className="workspace-profile-row flex flex-wrap items-center gap-2.5 px-2 py-2">
           {session?.avatar ? (
             <img
               src={session.avatar}
@@ -294,7 +324,7 @@ export default function AppSidebar({
               referrerPolicy="no-referrer"
             />
           ) : (
-            <div className="w-8 h-8 rounded-full bg-[linear-gradient(135deg,var(--brand-fg),var(--brand))] grid place-items-center text-white text-[11px] font-bold">
+            <div className="workspace-avatar">
               {(session?.name ?? "U").slice(0, 2).toUpperCase()}
             </div>
           )}
@@ -309,7 +339,7 @@ export default function AppSidebar({
             <button
               onClick={onLogout}
               title="Sign out"
-              className="w-8 h-8 rounded-lg grid place-items-center text-zinc-600 hover:text-red-400 transition"
+              className="w-8 h-8 shrink-0 rounded-lg grid place-items-center text-zinc-600 hover:text-red-400 transition"
             >
               <svg {...I}>
                 <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
@@ -319,76 +349,57 @@ export default function AppSidebar({
             </button>
           )}
         </div>
+        <Link
+          href="/profile"
+          className="workspace-rail-profile workspace-avatar"
+          aria-label="My profile"
+          title="My profile"
+        >
+          {(session?.name ?? "U").slice(0, 2).toUpperCase()}
+        </Link>
       </div>
     </aside>
   );
 
   return (
     <>
-      {/* Desktop */}
-      <div className="hidden lg:flex h-screen sticky top-0 z-30">{content}</div>
+      <div className="workspace-sidebar-column" inert={mobileOpen || undefined}>
+        {content}
+      </div>
 
       {/* Mobile drawer */}
       <div
-        className={`fixed inset-0 bg-black/50 backdrop-blur-sm z-50 lg:hidden transition-opacity duration-300 ${
+        className={`fixed inset-0 workspace-drawer-surface bg-black/50 backdrop-blur-sm z-50 transition-opacity duration-300 ${
           mobileOpen ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
         }`}
         onClick={onMobileClose}
       />
       <div
-        className={`fixed inset-y-0 left-0 z-[60] lg:hidden transition-transform duration-300 ease-out ${
+        id="workspace-mobile-nav"
+        role="dialog"
+        aria-label="Navigation"
+        aria-modal={mobileOpen || undefined}
+        inert={!mobileOpen}
+        className={`workspace-drawer-surface fixed inset-y-0 left-0 z-[60] transition-transform duration-300 ease-out ${
           mobileOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        {content}
+        {mobileOpen && (
+          <>
+            <button
+              type="button"
+              className="workspace-control workspace-drawer-close"
+              aria-label="Close navigation"
+              onClick={onMobileClose}
+            >
+              <svg {...I} aria-hidden="true">
+                <path d="m6 6 12 12M18 6 6 18" />
+              </svg>
+            </button>
+            {content}
+          </>
+        )}
       </div>
-
-      {/* Mobile bar */}
-      <header className="lg:hidden sticky top-0 z-40 flex items-center justify-between px-4 h-[56px] glass border-x-0 border-t-0">
-        <button onClick={() => onMobileClose?.()} aria-label="Menu" className="text-zinc-400">
-          <svg
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-          >
-            <line x1="3" y1="6" x2="21" y2="6" />
-            <line x1="3" y1="12" x2="21" y2="12" />
-            <line x1="3" y1="18" x2="21" y2="18" />
-          </svg>
-        </button>
-        <div className="flex items-center gap-2">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/metricforge-logo.png"
-            alt="MetricForge"
-            width={26}
-            height={26}
-            className="object-contain"
-          />
-          <span
-            className="text-[12px] font-black text-[var(--brand-fg)]"
-            style={{ letterSpacing: "0.1em" }}
-          >
-            METRICFORGE
-          </span>
-        </div>
-        <button
-          onClick={async () => {
-            await logoutUser();
-            router.replace("/login");
-          }}
-          className="text-zinc-500"
-        >
-          <svg {...I}>
-            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-            <polyline points="16 17 21 12 16 7" />
-            <line x1="21" y1="12" x2="9" y2="12" />
-          </svg>
-        </button>
-      </header>
     </>
   );
 }

@@ -48,6 +48,19 @@ interface DimGroupCtx {
 }
 
 interface InsightsContext {
+  goals?: {
+    period: string;
+    aiFocus: string | null;
+    marginPct: number;
+    targets: { metric: string; target: number | null; auto: boolean }[];
+  } | null;
+  events?: {
+    title: string;
+    category: string;
+    startDate: string;
+    endDate: string;
+    description?: string;
+  }[];
   dateRange: string;
   connected: boolean;
   dataSource: string | null;
@@ -162,6 +175,34 @@ function buildInsightsPrompt(
         );
       });
     });
+    lines.push("");
+  }
+
+  if (ctx.goals) {
+    lines.push(`USER'S BUSINESS GOALS (${ctx.goals.period}):`);
+    lines.push(`  • Primary AI focus: ${ctx.goals.aiFocus ?? "not set"}`);
+    lines.push(`  • Gross margin assumption: ${ctx.goals.marginPct}%`);
+    ctx.goals.targets.forEach((goal) => {
+      lines.push(
+        `  • ${goal.metric}: ${goal.auto ? "derived automatically from related goals" : (goal.target ?? "no target")}`,
+      );
+    });
+    lines.push(
+      "Prioritize findings that move the user's AI focus and business targets. Targets are not actual performance. Compare pace only when the goal and dashboard periods align; otherwise state the period difference.",
+    );
+    lines.push("");
+  }
+
+  if (ctx.events?.length) {
+    lines.push("USER-RECORDED BUSINESS EVENTS IN / OVERLAPPING THIS PERIOD:");
+    ctx.events.forEach((event) => {
+      lines.push(
+        `  • ${event.startDate}${event.endDate !== event.startDate ? ` to ${event.endDate}` : ""} — ${event.title} [${event.category}]${event.description ? `: ${event.description}` : ""}`,
+      );
+    });
+    lines.push(
+      "Use events as possible explanations for performance changes, but timing alone does not prove causation.",
+    );
     lines.push("");
   }
 

@@ -383,33 +383,28 @@ export default function AiSidebar({
       {/* Mobile backdrop */}
       {aiOpen && (
         <div
-          className="fixed inset-0 bg-black/50 backdrop-blur-sm z-99 lg:hidden animate-in fade-in duration-200"
+          className="workspace-assistant-backdrop fixed inset-0 bg-black/65 z-99 animate-in fade-in duration-200"
           onClick={onClose}
         />
       )}
 
       {/* Sliding panel */}
-      <div
-        className={`fixed right-0 top-0 z-100 flex flex-col glass shadow-2xl border-l border-zinc-800/70 transition-transform duration-300 ease-out w-full sm:w-[420px] ${
-          aiOpen ? "translate-x-0" : "translate-x-full"
-        }`}
-        style={{ height: "100dvh" }}
+      <aside
+        id="workspace-copilot"
+        aria-label="MetricForge AI"
+        aria-hidden={!aiOpen}
+        inert={!aiOpen}
+        className={`workspace-copilot ${aiOpen ? "translate-x-0" : "translate-x-full"}`}
+        data-open={aiOpen}
       >
         {/* Header — who you're talking to */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800/70 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div
-              className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 relative"
-              style={{ background: "linear-gradient(135deg, var(--brand-fg), var(--brand))" }}
-            >
+            <div className="workspace-ai-mark">
               <ForgeSpark size={20} />
-              {/* live status dot */}
-              <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-[var(--brand-fg)] ring-2 ring-[var(--surface)]">
-                <span className="absolute inset-0 rounded-full bg-[var(--brand-fg)] animate-ping opacity-60 [animation-duration:2.5s]" />
-              </span>
             </div>
             <div className="min-w-0">
-              <h3 className="text-[15px] font-bold text-zinc-100 leading-tight">Forge Analyzer</h3>
+              <h3 className="text-[15px] font-bold text-zinc-100 leading-tight">MetricForge AI</h3>
               <p className="text-[11.5px] text-zinc-500 truncate">
                 {levelSummary} · {dateRangeLabel}
               </p>
@@ -492,7 +487,7 @@ export default function AiSidebar({
         )}
 
         {/* Scrollable content */}
-        <div ref={aiScrollRef} className="flex-1 overflow-y-auto">
+        <div ref={aiScrollRef} className="flex-1 overflow-y-auto" aria-live="polite">
           {/* History */}
           {historyView && (
             <div className="p-4">
@@ -572,24 +567,13 @@ export default function AiSidebar({
           {/* Chat */}
           {!historyView && (
             <div className="p-4 sm:p-5 space-y-4">
-              {/* Welcome — the Analyzer introduces itself until the chat starts */}
               {emptyChat && (
-                <div className="text-center pt-4 pb-2">
-                  <div
-                    className="w-14 h-14 rounded-3xl mx-auto mb-3 flex items-center justify-center relative"
-                    style={{
-                      background: "linear-gradient(135deg, var(--brand-fg), var(--brand))",
-                      boxShadow: "0 8px 30px rgba(var(--brand-rgb), 0.35)",
-                    }}
-                  >
-                    <ForgeSpark size={26} />
-                    <span className="absolute -inset-2 rounded-[20px] border border-dashed border-[var(--brand)]/30 animate-ping opacity-50 [animation-duration:3s]" />
-                  </div>
-                  <p className="text-[15px] font-bold text-zinc-100">
-                    Forge Analyzer here — what are we forging today?
-                  </p>
-                  <p className="text-[12px] text-zinc-500 mt-1">
-                    Ask in plain English, or put one of these on the anvil.
+                <div className="flex items-start gap-2.5 py-2">
+                  <span className="workspace-ai-mark">
+                    <ForgeSpark size={14} />
+                  </span>
+                  <p className="text-[12px] leading-relaxed text-zinc-300">
+                    Ask about performance across your connected data sources.
                   </p>
                 </div>
               )}
@@ -597,13 +581,16 @@ export default function AiSidebar({
               {/* Preset questions */}
               {emptyChat && (
                 <div className="space-y-1.5">
+                  <p className="text-[9px] font-semibold uppercase tracking-widest text-zinc-500">
+                    Try asking
+                  </p>
                   {presetQuestions.map((q, i) => (
                     // Only the question text is shown; the hidden description is
                     // sent to the AI as extra analysis instructions.
                     <button
                       key={`${q.question}-${i}`}
                       onClick={() => onAnalyze(q.question, q.description)}
-                      className="group w-full flex items-center justify-between gap-2 text-[13px] text-zinc-300 bg-zinc-800/40 border border-zinc-800/70 rounded-xl px-3.5 py-2.5 text-left hover:border-[var(--brand)]/40 hover:bg-[var(--brand)]/8 transition"
+                      className="group w-full flex items-center justify-between gap-2 text-[13px] text-zinc-300 bg-surface border border-[var(--border)] rounded-md px-3 py-2 text-left hover:border-[var(--brand)]/40 hover:bg-[var(--brand)]/8 transition"
                     >
                       <span>{q.question}</span>
                       <svg
@@ -620,11 +607,7 @@ export default function AiSidebar({
                       </svg>
                     </button>
                   ))}
-                  <button
-                    onClick={() => onAnalyze()}
-                    className="w-full flex items-center justify-center gap-2 text-[13px] font-semibold text-white rounded-xl px-3.5 py-2.5 hover:brightness-110 active:scale-[0.99] transition mt-1"
-                    style={{ background: "linear-gradient(135deg, var(--brand-fg), var(--brand))" }}
-                  >
+                  <button onClick={() => onAnalyze()} className="workspace-control mt-1 w-full">
                     <ForgeSpark size={13} />
                     Analyze {mode === "selection" ? "selection" : "full account"}
                   </button>
@@ -703,65 +686,67 @@ export default function AiSidebar({
               {/* Chat messages */}
               {aiMsgs.length > 0 && (
                 <div className="space-y-4">
-                  {aiMsgs.map((msg) => (
-                    <div
-                      key={msg.id}
-                      className={`flex ${msg.role === "user" ? "justify-end" : ""}`}
-                    >
+                  {[...aiMsgs]
+                    .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
+                    .map((msg) => (
                       <div
-                        className={`max-w-[85%] px-4 py-3 ${
-                          msg.role === "assistant"
-                            ? "bg-[var(--surface)] border border-zinc-800/70 rounded-2xl rounded-tl-sm shadow-sm"
-                            : "bg-[var(--brand)] text-white rounded-2xl rounded-tr-sm"
-                        }`}
+                        key={msg.id}
+                        className={`flex ${msg.role === "user" ? "justify-end" : ""}`}
                       >
-                        {msg.role === "assistant" ? (
-                          <>
-                            {msg.actions && msg.actions.length > 0 && (
-                              <ActionsList actions={msg.actions} />
-                            )}
-                            <div className="text-[13px] text-zinc-200 space-y-0.5">
-                              {renderAiText(msg.text)}
-                            </div>
-                            {msg.dateAction && <DateActionCard action={msg.dateAction} />}
-                            {msg.filterAction && (
-                              <FilterActionCard
-                                action={msg.filterAction}
-                                onApply={() => onApplyFilter(msg.filterAction!)}
-                              />
-                            )}
-                            <div className="flex items-center justify-between mt-2 pt-1.5 border-t border-zinc-800/60">
-                              <span className="text-[10px] text-zinc-500">{msg.time}</span>
-                              <button
-                                onClick={() => onTogglePin(msg.id)}
-                                title={msg.pinned ? "Unpin" : "Pin"}
-                                className={`transition ${msg.pinned ? "text-[var(--brand-fg)]" : "text-zinc-600 hover:text-zinc-400"}`}
-                              >
-                                <svg
-                                  width="12"
-                                  height="12"
-                                  viewBox="0 0 24 24"
-                                  fill={msg.pinned ? "currentColor" : "none"}
-                                  stroke="currentColor"
-                                  strokeWidth="2"
+                        <div
+                          className={`max-w-[85%] px-4 py-3 ${
+                            msg.role === "assistant"
+                              ? "bg-[var(--surface)] border border-zinc-800/70 rounded-2xl rounded-tl-sm shadow-sm"
+                              : "bg-[var(--brand)] text-white rounded-2xl rounded-tr-sm"
+                          }`}
+                        >
+                          {msg.role === "assistant" ? (
+                            <>
+                              {msg.actions && msg.actions.length > 0 && (
+                                <ActionsList actions={msg.actions} />
+                              )}
+                              <div className="text-[13px] text-zinc-200 space-y-0.5">
+                                {renderAiText(msg.text)}
+                              </div>
+                              {msg.dateAction && <DateActionCard action={msg.dateAction} />}
+                              {msg.filterAction && (
+                                <FilterActionCard
+                                  action={msg.filterAction}
+                                  onApply={() => onApplyFilter(msg.filterAction!)}
+                                />
+                              )}
+                              <div className="flex items-center justify-between mt-2 pt-1.5 border-t border-zinc-800/60">
+                                <span className="text-[10px] text-zinc-500">{msg.time}</span>
+                                <button
+                                  onClick={() => onTogglePin(msg.id)}
+                                  title={msg.pinned ? "Unpin" : "Pin"}
+                                  className={`transition ${msg.pinned ? "text-[var(--brand-fg)]" : "text-zinc-600 hover:text-zinc-400"}`}
                                 >
-                                  <line x1="12" y1="17" x2="12" y2="22" />
-                                  <path d="M5 17h14v-1.76a2 2 0 0 0-.85-1.65L16 12V5h1a1 1 0 0 0 0-2H7a1 1 0 0 0 0 2h1v7l-2.15 1.59A2 2 0 0 0 5 15.24V17z" />
-                                </svg>
-                              </button>
-                            </div>
-                          </>
-                        ) : (
-                          <>
-                            <p className="text-[13px] leading-relaxed">{msg.text}</p>
-                            <p className="text-[10px] text-white/60 mt-1.5 text-right">
-                              {msg.time}
-                            </p>
-                          </>
-                        )}
+                                  <svg
+                                    width="12"
+                                    height="12"
+                                    viewBox="0 0 24 24"
+                                    fill={msg.pinned ? "currentColor" : "none"}
+                                    stroke="currentColor"
+                                    strokeWidth="2"
+                                  >
+                                    <line x1="12" y1="17" x2="12" y2="22" />
+                                    <path d="M5 17h14v-1.76a2 2 0 0 0-.85-1.65L16 12V5h1a1 1 0 0 0 0-2H7a1 1 0 0 0 0 2h1v7l-2.15 1.59A2 2 0 0 0 5 15.24V17z" />
+                                  </svg>
+                                </button>
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <p className="text-[13px] leading-relaxed">{msg.text}</p>
+                              <p className="text-[10px] text-white/60 mt-1.5 text-right">
+                                {msg.time}
+                              </p>
+                            </>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    ))}
                 </div>
               )}
 
@@ -794,7 +779,7 @@ export default function AiSidebar({
 
         {/* Composer — floating pill */}
         <div className="px-4 pt-3 pb-4 border-t border-zinc-800/70 shrink-0">
-          <div className="flex items-center gap-2 bg-zinc-800/40 border border-zinc-700/50 rounded-full pl-4 pr-1.5 py-1.5 focus-within:border-[var(--brand)]/40 transition">
+          <div className="flex items-center gap-2 bg-surface border border-[var(--border)] rounded-md pl-3 pr-1.5 py-1.5 focus-within:border-[var(--brand)]/40 transition">
             <input
               value={aiInput}
               onChange={(e) => onInputChange(e.target.value)}
@@ -804,8 +789,8 @@ export default function AiSidebar({
                   onSendMsg();
                 }
               }}
-              placeholder="Ask the Analyzer anything…"
-              className="flex-1 text-[14px] bg-transparent text-zinc-200 outline-none placeholder-zinc-600"
+              placeholder="Ask anything about your data…"
+              className="min-w-0 flex-1 text-[13px] bg-transparent text-zinc-200 outline-none placeholder-zinc-500"
             />
             <button
               onClick={() => onSendMsg()}
@@ -828,7 +813,7 @@ export default function AiSidebar({
             </button>
           </div>
         </div>
-      </div>
+      </aside>
 
       {/* Delete-chat confirmation — sits above the AI panel (z-100). Works on all
           devices since the trash icon is always tappable on Mobile/Tablet. */}

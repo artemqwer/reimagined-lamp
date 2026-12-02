@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useRouter, usePathname } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { useRouter, usePathname, useSearchParams } from "next/navigation";
+import Link from "next/link";
+import CommandPalette from "@/components/CommandPalette";
 import AppSidebar from "@/components/AppSidebar";
 import { getSupabaseSession, logoutUser, pendingMfaFactor, type Session } from "@/lib/auth";
 import { createClient } from "@/lib/supabase";
@@ -9,10 +11,35 @@ import { setCustomConnectors, type CustomConnectorRow } from "@/lib/connectors";
 import { useCrossFilter } from "@/lib/store";
 import { isPlatformAdmin } from "@/lib/authz";
 
+function WorkspaceSection({ section }: { section: string }) {
+  const report = useSearchParams().get("report");
+  if (section === "Overview") {
+    if (report === "analytics") return "Analytics";
+    if (report === "audience") return "Audience";
+  }
+  return section;
+}
+
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [checking, setChecking] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileOpen(false);
+    };
+    const desktop = window.matchMedia("(min-width: 941px)");
+    const onDesktop = () => {
+      if (desktop.matches) setMobileOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    desktop.addEventListener("change", onDesktop);
+    return () => {
+      window.removeEventListener("keydown", closeOnEscape);
+      desktop.removeEventListener("change", onDesktop);
+    };
+  }, [mobileOpen]);
   const router = useRouter();
   const pathname = usePathname();
 
@@ -130,37 +157,48 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   const sectionOf = (p: string) =>
     p === "/smart-goals"
-      ? "Watchtower"
+      ? "Goals & signals"
       : p === "/ai-optimizer"
-        ? "Forge AI"
+        ? "AI decisions"
         : p === "/data-sources"
           ? "Pipelines"
-          : p === "/admin"
+          : p === "/admin" || p.startsWith("/admin/")
             ? "Control Room"
             : p === "/profile"
-              ? "Account"
-              : "Overview";
+              ? "Settings"
+              : p === "/invites"
+                ? "Invites"
+                : "Overview";
 
   return (
-    <div className="flex w-full min-h-screen">
-      <AppSidebar
-        session={session}
-        onLogout={handleLogout}
-        mobileOpen={mobileOpen}
-        onMobileClose={() => setMobileOpen(false)}
-      />
+    <div className="workspace-shell">
+      <Suspense>
+        <AppSidebar
+          session={session}
+          onLogout={handleLogout}
+          mobileOpen={mobileOpen}
+          onMobileOpen={() => setMobileOpen(true)}
+          onMobileClose={() => setMobileOpen(false)}
+        />
+      </Suspense>
 
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Desktop top bar */}
-        <header className="hidden lg:sticky lg:top-0 lg:z-40 lg:flex items-center justify-between h-[58px] px-5 glass border-x-0 border-t-0 shrink-0">
-          <div className="breadcrumb flex items-center gap-2 text-[12.5px] text-zinc-500">
-            Workspace <span className="text-zinc-700">/</span>{" "}
-            <strong className="text-zinc-200 font-semibold">{sectionOf(pathname ?? "")}</strong>
+      <div className="workspace-main">
+        <header className="workspace-topbar">
+          <div className="workspace-breadcrumb">
+            <span className="workspace-breadcrumb-prefix">
+              Workspace <span aria-hidden="true">/</span>
+            </span>{" "}
+            <strong>
+              <Suspense fallback={sectionOf(pathname ?? "")}>
+                <WorkspaceSection section={sectionOf(pathname ?? "")} />
+              </Suspense>
+            </strong>
           </div>
-          <div className="flex items-center gap-2.5">
+          <div className="workspace-actions">
             <button
               onClick={() => window.dispatchEvent(new CustomEvent("open-command-palette"))}
-              className="flex items-center gap-2 rounded-lg border border-zinc-800/80 bg-white/[0.03] h-[34px] px-3 text-[12px] text-zinc-500 hover:text-zinc-300 hover:border-zinc-700 transition"
+              className="workspace-control workspace-top-action"
+              aria-label="Search reports and settings"
             >
               <svg
                 width="13"
@@ -173,20 +211,37 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 <circle cx="11" cy="11" r="8" />
                 <line x1="21" y1="21" x2="16.65" y2="16.65" />
               </svg>
-              Search anything
-              <kbd className="text-[9.5px] text-zinc-600 border border-zinc-800 rounded px-1.5 py-0.5 flex items-center gap-0.5">
-                ⌘ K
-              </kbd>
+              <span className="workspace-top-action-label">Search anything</span>
+              <kbd className="workspace-shortcut workspace-top-action-label">⌘ K</kbd>
             </button>
+            <div id="workspace-ai-action" />
+            <Link
+              href="/invites"
+              className="workspace-control workspace-icon-control"
+              aria-label="Invitations"
+              title="Invitations"
+            >
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                aria-hidden="true"
+              >
+                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0" />
+              </svg>
+            </Link>
             {session?.avatar ? (
               <img
                 src={session.avatar}
                 alt={session.name}
-                className="w-8 h-8 rounded-full object-cover ring-1 ring-white/10"
+                className="workspace-avatar object-cover"
                 referrerPolicy="no-referrer"
               />
             ) : (
-              <div className="w-8 h-8 rounded-full bg-[linear-gradient(135deg,var(--brand-fg),var(--brand))] grid place-items-center text-white text-[11px] font-bold">
+              <div className="workspace-avatar">
                 {(session?.name ?? "U").slice(0, 2).toUpperCase()}
               </div>
             )}
@@ -207,7 +262,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </button>
           </div>
         )}
-        <main className="flex-1 pb-6 sm:pb-10 page-fade">{children}</main>
+        <main className="workspace-content">{children}</main>
+        <CommandPalette />
       </div>
     </div>
   );
